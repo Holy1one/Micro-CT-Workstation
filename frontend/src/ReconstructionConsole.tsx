@@ -3,7 +3,7 @@ import { localize } from "./i18n";
 import { englishDisplayText } from "./engine/native-labels";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { LineIcon } from "./icons";
-import type { CSSProperties, MouseEvent } from "react";
+import { CaretDown, CaretRight } from "@phosphor-icons/react";
 import type { DeviceOperation, ReconstructionMethodId, ReconstructionOptions, WorkstationView } from "./engine/types";
 import { chooseMaterialCalibration, isDesktopRuntime, openReconstructionPluginFolder } from "./platform/desktopPaths";
 import { WorkstationDialog } from "./WorkstationDialog";
@@ -18,33 +18,23 @@ export function ReconstructionConsole({ ws, projectOperation = null, openingProj
   const [method, setMethod] = useState<ReconstructionMethodId>("fdk");
   const [changing, setChanging] = useState(false);
   const [pickerIndex, setPickerIndex] = useState<number | null>(null);
-  const [pickerOrigin, setPickerOrigin] = useState<CSSProperties>();
   const [pluginFolderError, setPluginFolderError] = useState<string | null>(null);
   const restorePickerFocus = useRef(false);
   const pickerId = useId();
-  const workspace = useRef<HTMLDivElement>(null);
   const methodButton = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const drag = useRef<{ y: number; top: number; moved: boolean } | null>(null);
   const pickerOpen = pickerIndex !== null;
-  const activeIndex = Math.min(pickerIndex ?? 0, reconstruction.methods.length - 1);
-  const activeMethod = reconstruction.methods[activeIndex];
+  const methods = reconstruction.methods;
+  const wheelMethods = [...methods, ...methods, ...methods];
+  const activeIndex = Math.min(pickerIndex ?? 0, Math.max(0, wheelMethods.length - 1));
+  const activeMethod = wheelMethods[activeIndex];
+  const confirmedIndex = methods.findIndex(entry => entry.id === method);
+  const nearestConfirmedIndex = confirmedIndex < 0 ? -1 : confirmedIndex + methods.length *
+    Math.max(0, Math.min(2, Math.round((activeIndex - confirmedIndex) / methods.length)));
   const desktop = isDesktopRuntime();
 
-  const openPicker = (event: MouseEvent<HTMLButtonElement>) => {
-    const panel = workspace.current!.getBoundingClientRect();
-    const bar = event.currentTarget;
-    const origin = bar.getBoundingClientRect();
-    // The canvas may be scaled to fit the desktop window.
-    const scale = panel.width / workspace.current!.offsetWidth;
-    setPickerOrigin({
-      "--picker-top": `${(origin.top - panel.top) / scale}px`,
-      "--picker-right": `${(panel.right - origin.right) / scale}px`,
-      "--picker-bottom": `${(panel.bottom - origin.bottom) / scale}px`,
-      "--picker-left": `${(origin.left - panel.left) / scale}px`,
-    } as CSSProperties);
-    setPickerIndex(Math.max(0, reconstruction.methods.findIndex(entry => entry.id === method)));
-  };
+  const openPicker = () => setPickerIndex(methods.length + Math.max(0, confirmedIndex));
   const closePicker = () => {
     restorePickerFocus.current = true;
     setPickerIndex(null);
@@ -53,7 +43,7 @@ export function ReconstructionConsole({ ws, projectOperation = null, openingProj
     const element = list.current;
     const row = element?.querySelector<HTMLElement>('[role="option"]');
     if (!element || !row) return;
-    const next = Math.max(0, Math.min(reconstruction.methods.length - 1, index));
+    const next = Math.max(0, Math.min(wheelMethods.length - 1, index));
     element.scrollTop = next * row.offsetHeight;
     setPickerIndex(next);
   };
@@ -140,7 +130,20 @@ export function ReconstructionConsole({ ws, projectOperation = null, openingProj
     if (completed) setChanging(true);
     closePicker();
   };
-  return <div className="recon-workspace" ref={workspace} data-picker-open={pickerOpen} aria-busy={loadingProject} onBlur={event => {
+  const resultVisible = centerView === "reconstruction";
+  const pluginFolderButton = <span className="recon-workspace__method-add-slot" title={pluginFolderHint}>
+    <button type="button" className="recon-workspace__method-add" disabled={!desktop}
+      aria-label={pluginFolderLabel} onClick={() => {
+        setPluginFolderError(null);
+        void openReconstructionPluginFolder().catch(error => setPluginFolderError(String(error)));
+      }}>
+      <LineIcon name="plus" />
+    </button>
+  </span>;
+  const pluginError = pluginFolderError && <p className="recon-workspace__reason tone-danger" role="alert">
+    {localize("Could not open the reconstruction plugin folder.")} {pluginFolderError}
+  </p>;
+  return <div className="recon-workspace" data-picker-open={pickerOpen} aria-busy={loadingProject} onBlur={event => {
     if (pickerOpen && event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setPickerIndex(null);
   }} onKeyDown={event => {
     if (pickerOpen && event.key === "Escape") {
@@ -181,116 +184,128 @@ export function ReconstructionConsole({ ws, projectOperation = null, openingProj
         </>}
       </div>
     </section>
-    <div className="recon-workspace__controls">
-    <section className="recon-workspace__card recon-workspace__colour-card" inert={pickerOpen}>
-      <h3>{localize("Colour mode")}</h3>
-      <div className="recon-workspace__colour-modes" role="group" aria-label={localize("Reconstruction colour mode")}>
-        {(["monochrome", "multicolor"] as const).map(value => <button key={value} type="button"
-          aria-pressed={mode === value} disabled={!canChoose}
-          title={colourDisabledReason || localize(value === "monochrome" ? "Automatic best reference band" : "Automatic stack emission bands")}
-          onClick={() => { setMode(value); setMethod("fdk"); }}>
-          {localize(value === "monochrome" ? "Monochrome" : "Multicolor")}
-        </button>)}
-      </div>
-      {mode === "multicolor" && <div className="recon-workspace__calibration"><button disabled={!canChoose} title={localize(calibration || "Optional measured two-basis calibration; without it colours show camera responses only")} onClick={selectCalibration}>{localize(pickingCalibration ? "Selecting…" : calibration ? "Clear calibration" : "Material calibration…")}</button><span role="status">{localize(calibrationError ? englishDisplayText(calibrationError) : calibration ? "Engine will validate calibration" : "Colour responses · materials unverified")}</span></div>}
-    </section>
-    <section className="recon-workspace__method-card" inert={pickerOpen}>
-      <div className="recon-workspace__method-controls">
-        <button type="button" className="recon-workspace__method-trigger" ref={methodButton}
-          aria-haspopup="listbox" aria-expanded={pickerOpen} aria-controls={pickerOpen ? pickerId : undefined}
-          onClick={openPicker}>
-          <span>{localize("Method")}</span>
-          <span className="recon-workspace__method-current">{methodLabel}</span>
-        </button>
-        <span className="recon-workspace__method-add-slot" title={pluginFolderHint}>
-          <button type="button" className="recon-workspace__method-add" disabled={!desktop}
-            aria-label={pluginFolderLabel} onClick={() => {
-              setPluginFolderError(null);
-              void openReconstructionPluginFolder().catch(error => setPluginFolderError(String(error)));
-            }}>
-            <LineIcon name="plus" />
-          </button>
-        </span>
-      </div>
-    </section>
-    <section className="recon-workspace__card recon-workspace__view-card" inert={pickerOpen}>
+    <div className="recon-workspace__controls" inert={pickerOpen}>
+      <section className="recon-workspace__card recon-workspace__view-card">
         <div className="recon-workspace__view-controls">
-          <button onClick={onShowEquipment} aria-pressed={centerView === "equipment"}>{localize("Equipment")}</button>
-          <button disabled={loadingProject || !completed} onClick={onOpenReconstruction} aria-pressed={centerView === "reconstruction"}>{localize("Result")}</button>
-          <button disabled={!volumeControls} onClick={() => onVolumeMode("mip")} aria-pressed={volumeControls && volumeMode === "mip"}>{localize("MIP")}</button>
-          <button disabled={!volumeControls} onClick={() => onVolumeMode("opacity")} aria-pressed={volumeControls && volumeMode === "opacity"}>{localize("Opacity")}</button>
-          <button disabled={!volumeControls} className="recon-workspace__text-action recon-workspace__reset" onClick={onResetVolume}>{localize("Reset view")}</button>
+          <ViewSwitch label={localize("Reconstruction result view")} checked={resultVisible}
+            disabled={!resultVisible && (loadingProject || !completed)}
+            onClick={resultVisible ? onShowEquipment : onOpenReconstruction} />
+          <ViewSwitch label={localize("Multicolor mode")} checked={mode === "multicolor"}
+            disabled={!canChoose} title={colourDisabledReason || localize(mode === "monochrome" ? "Automatic stack emission bands" : "Automatic best reference band")}
+            onClick={() => { setMode(mode === "multicolor" ? "monochrome" : "multicolor"); setMethod("fdk"); }} />
+          <ViewSwitch label={localize("MIP")} checked={volumeControls && volumeMode === "mip"}
+            disabled={!volumeControls} onClick={() => onVolumeMode(volumeMode === "mip" ? "opacity" : "mip")} />
+          <button disabled={!volumeControls} className="recon-workspace__reset" onClick={onResetVolume}>{localize("Reset view")}</button>
         </div>
-    </section>
+        {mode === "multicolor" && <div className="recon-workspace__calibration"><button disabled={!canChoose} title={localize(calibration || "Optional measured two-basis calibration; without it colours show camera responses only")} onClick={selectCalibration}>{localize(pickingCalibration ? "Selecting…" : calibration ? "Clear calibration" : "Material calibration…")}</button><span role="status">{localize(calibrationError ? englishDisplayText(calibrationError) : calibration ? "Engine will validate calibration" : "Colour responses · materials unverified")}</span></div>}
+      </section>
+      <section className="recon-workspace__card recon-workspace__method-card">
+        <h3>{localize("Method")}</h3>
+        <div className="recon-workspace__method-controls">
+          <button type="button" className="recon-workspace__method-trigger" ref={methodButton}
+            aria-label={localize("Reconstruction method") + ": " + methodLabel}
+            aria-haspopup="listbox" aria-expanded={pickerOpen} aria-controls={pickerOpen ? pickerId : undefined}
+            onClick={openPicker}>
+            <span className="recon-workspace__method-current">{methodLabel}</span>
+            <CaretDown aria-hidden="true" />
+          </button>
+          {pluginFolderButton}
+        </div>
+        {pluginError}
+      </section>
     </div>
-    {pickerOpen && <div className="recon-workspace__picker" style={pickerOrigin} onPointerDown={event => {
-      if (event.target === event.currentTarget) event.preventDefault();
-    }}>
-      <div className="recon-workspace__picker-window" aria-hidden="true" />
-      <div className="recon-workspace__picker-list" id={pickerId} ref={list} role="listbox" tabIndex={0}
-        aria-label={localize("Reconstruction method")}
-        aria-activedescendant={activeMethod ? `${pickerId}-${activeMethod.id}` : undefined}
-        onScroll={event => {
-          const element = event.currentTarget;
-          const row = element.querySelector<HTMLElement>('[role="option"]');
-          if (row) setPickerIndex(Math.min(reconstruction.methods.length - 1, Math.round(element.scrollTop / row.offsetHeight)));
-        }}
-        onKeyDown={event => {
-          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-            event.preventDefault();
-            scrollToMethod(activeIndex + (event.key === "ArrowDown" ? 1 : -1));
-          } else if (event.key === "Enter" || event.key === " ") {
-            event.preventDefault();
-            if (activeMethod) confirmMethod(activeMethod);
-          } else if (event.key === "Tab") {
-            event.preventDefault();
-          }
-        }}
-        onPointerDown={event => {
-          drag.current = null;
-          if (event.pointerType !== "mouse" || event.button !== 0 || !(event.target as HTMLElement).closest('[role="option"]')) return;
+    {pickerOpen && <>
+      <div className="recon-workspace__picker-scrim" aria-hidden="true" onPointerDown={event => event.preventDefault()} />
+      <div className="recon-workspace__picker">
+        <section className="recon-workspace__card recon-workspace__picker-card" onKeyDown={event => {
+          if (event.key !== "Tab") return;
           event.preventDefault();
-          drag.current = { y: event.clientY, top: event.currentTarget.scrollTop, moved: false };
-        }}
-        onPointerMove={event => {
-          const start = drag.current;
-          if (!start || !event.buttons) return;
-          const element = event.currentTarget;
-          const delta = (start.y - event.clientY) * element.offsetHeight / element.getBoundingClientRect().height;
-          if (!start.moved && Math.abs(delta) < 4) return;
-          if (!start.moved) {
-            start.moved = true;
-            element.style.scrollSnapType = "none";
-            element.setPointerCapture(event.pointerId);
-          }
-          element.scrollTop = start.top + delta;
-        }}
-        onLostPointerCapture={event => {
-          event.currentTarget.style.removeProperty("scroll-snap-type");
-          drag.current = null;
-        }}
-        onPointerUp={() => { drag.current = null; }}
-        onPointerCancel={() => { drag.current = null; }}>
-        {reconstruction.methods.map((entry, index) => {
-          const disabled = methodDisabled(entry);
-          const reason = entry.id !== "fdk" ? "Automatic colour processing currently requires FDK"
-            : (!entry.enabled && entry.reason) || startReason;
-          const label = localize(englishDisplayText(entry.label));
-          return <button key={entry.id} id={`${pickerId}-${entry.id}`} type="button" role="option"
-            className="recon-workspace__picker-option" aria-selected={entry.id === method}
-            aria-disabled={disabled} tabIndex={-1} data-distance={Math.min(3, Math.abs(activeIndex - index))}
-            title={disabled ? localize(englishDisplayText(reason || "Unavailable")) : label}
-            onClick={() => confirmMethod(entry)}>
-            <span className="recon-workspace__picker-mark" aria-hidden="true" />
-            <span>{label}</span>
-          </button>;
-        })}
+          const add = event.currentTarget.querySelector<HTMLButtonElement>("button.recon-workspace__method-add:not(:disabled)");
+          if (event.target === list.current && add) add.focus();
+          else list.current?.focus();
+        }}>
+          <h3>{localize("Method")}</h3>
+          <div className="recon-workspace__picker-controls">
+            <div className="recon-workspace__picker-wheel">
+              <div className="recon-workspace__picker-window" aria-hidden="true" />
+              <div className="recon-workspace__picker-list" id={pickerId} ref={list} role="listbox" tabIndex={0}
+                aria-label={localize("Reconstruction method")}
+                aria-activedescendant={activeMethod ? `${pickerId}-${activeIndex}` : undefined}
+                onScroll={event => {
+                  const element = event.currentTarget;
+                  const row = element.querySelector<HTMLElement>('[role="option"]');
+                  if (row) setPickerIndex(Math.min(wheelMethods.length - 1, Math.round(element.scrollTop / row.offsetHeight)));
+                }}
+                onKeyDown={event => {
+                  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                    event.preventDefault();
+                    scrollToMethod(activeIndex + (event.key === "ArrowDown" ? 1 : -1));
+                  } else if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    if (activeMethod) confirmMethod(activeMethod);
+                  }
+                }}
+                onPointerDown={event => {
+                  drag.current = null;
+                  if (event.pointerType !== "mouse" || event.button !== 0 || !(event.target as HTMLElement).closest('[role="option"]')) return;
+                  event.preventDefault();
+                  drag.current = { y: event.clientY, top: event.currentTarget.scrollTop, moved: false };
+                }}
+                onPointerMove={event => {
+                  const start = drag.current;
+                  if (!start || !event.buttons) return;
+                  const element = event.currentTarget;
+                  const delta = (start.y - event.clientY) * element.offsetHeight / element.getBoundingClientRect().height;
+                  if (!start.moved && Math.abs(delta) < 4) return;
+                  if (!start.moved) {
+                    start.moved = true;
+                    element.style.scrollSnapType = "none";
+                    element.setPointerCapture(event.pointerId);
+                  }
+                  element.scrollTop = start.top + delta;
+                }}
+                onLostPointerCapture={event => {
+                  event.currentTarget.style.removeProperty("scroll-snap-type");
+                  drag.current = null;
+                }}
+                onPointerUp={() => { drag.current = null; }}
+                onPointerCancel={() => { drag.current = null; }}>
+                {wheelMethods.map((entry, index) => {
+                  const disabled = methodDisabled(entry);
+                  const reason = entry.id !== "fdk" ? "Automatic colour processing currently requires FDK"
+                    : (!entry.enabled && entry.reason) || startReason;
+                  const label = localize(englishDisplayText(entry.label));
+                  return <button key={`${index}-${entry.id}`} id={`${pickerId}-${index}`} type="button" role="option"
+                    className="recon-workspace__picker-option" aria-selected={index === nearestConfirmedIndex}
+                    aria-disabled={disabled} tabIndex={-1} data-offset={index - activeIndex}
+                    title={disabled ? localize(englishDisplayText(reason || "Unavailable")) : label}
+                    onClick={() => confirmMethod(entry)}>
+                    <CaretRight className="recon-workspace__picker-mark" weight="fill" aria-hidden="true" />
+                    <span>{label}</span>
+                  </button>;
+                })}
+              </div>
+            </div>
+            {pluginFolderButton}
+          </div>
+          {pluginError}
+        </section>
       </div>
-    </div>}
-    {pluginFolderError && <WorkstationDialog title={pluginFolderLabel} onClose={() => setPluginFolderError(null)}>
-      <p>{localize("Could not open the reconstruction plugin folder.")}</p>
-      <p className="reconstruction-full-error">{pluginFolderError}</p>
-    </WorkstationDialog>}
+    </>}
     {details && <WorkstationDialog title={localize(details === "project" ? "Scan Project Error" : "Reconstruction Error")} onClose={() => setDetails(null)}><p className="reconstruction-full-error">{localize(englishDisplayText(details === "project" ? projectOperation?.error || "Scan project validation failed" : reconstruction.message || "Reconstruction failed"))}</p>{details === "project" && <p>{localize("The previous dataset is unchanged. Check the reported files, then use Task → Open Scan Project… to retry.")}</p>}</WorkstationDialog>}
   </div>;
+}
+
+function ViewSwitch({ label, checked, disabled, title, onClick }: {
+  label: string;
+  checked: boolean;
+  disabled: boolean;
+  title?: string;
+  onClick: () => void;
+}) {
+  return <button type="button" className="recon-workspace__switch" role="switch" aria-checked={checked}
+    disabled={disabled} title={title} onClick={onClick}>
+    <span>{label}</span>
+    <span className="recon-workspace__switch-track" aria-hidden="true" />
+  </button>;
 }

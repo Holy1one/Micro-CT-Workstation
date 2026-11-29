@@ -1005,6 +1005,8 @@ export const zhCN: Readonly<Record<string, string>> = {
   "Colour mode": "色彩模式",
   "Reconstruction colour mode": "重构色彩模式",
   "Multicolor": "多色",
+  "Multicolor mode": "多色模式",
+  "Reconstruction result view": "重构结果视图",
   "Automatic best reference band": "自动选择最佳参考波段",
   "Automatic stack emission bands": "自动选择叠层发射波段",
   "Method": "方法",

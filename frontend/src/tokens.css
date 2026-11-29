@@ -218,7 +218,11 @@
   --fontSizeDialNear: 18px;
   --fontSizeDialActive: 22px;
   --reconPickerRow: 48px;
-  --reconPickerWidth: 216px;
+  --reconPickerWheelHeight: calc(3.75 * var(--reconPickerRow));
+  --reconPickerScrim: rgb(0 0 0 / 26%);
+  --reconSwitchHeight: 20px;
+  --reconSwitchThumb: 18px;
+  --reconDisabledTrackOpacity: 0.55;
   --fontSizeSection: 16px;
   --fontSizeReadout: 22px;
   --controlHeight: 36px;
