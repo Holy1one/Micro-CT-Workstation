@@ -75,7 +75,7 @@ type BottomTab = "aggregate" | "xray" | "nano" | "camera" | "images" | "reconstr
 type CenterView = WorkstationMediaMode;
 
 // Keep the portalled failure card below the open scene action island, including Stop.
-const FAILURE_TOP_LANE_DESIGN_PX = 344;
+const FAILURE_TOP_LANE_DESIGN_PX = 376;
 
 const THEME_KEY = "micro-ct-workstation.theme";
 
@@ -1182,6 +1182,8 @@ function LiveScene({ snapshot, ws, theme, dispatch, stale, setupInvalid, feedbac
           tone={feedbackToneClass(stale ? "danger" : feedback.tone)}
           summary={englishDisplayText(feedback.detail.split(" · ")[0])}
           detail={englishDisplayText(feedback.detail)}
+          progress={(SCAN_ENGAGED_PHASES.has(snapshot.phase) || ws.progress.captured > 0)
+            && Number.isFinite(ws.progress.percent) ? progressPercent(snapshot, ws, stale) : null}
           actions={[
             {
               id: "home", label: "Home", icon: "crosshair", hint: homeHint,

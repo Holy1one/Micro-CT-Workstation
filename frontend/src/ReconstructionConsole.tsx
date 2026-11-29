@@ -1,9 +1,9 @@
 import { localize } from "./i18n";
 /** Compact reconstruction controls; events are supplied by the domain console log. */
 import { englishDisplayText } from "./engine/native-labels";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { LineIcon } from "./icons";
-import { CaretDown, CaretRight } from "@phosphor-icons/react";
+import { CaretDown } from "@phosphor-icons/react";
 import type { DeviceOperation, ReconstructionMethodId, ReconstructionOptions, WorkstationView } from "./engine/types";
 import { chooseMaterialCalibration, isDesktopRuntime, openReconstructionPluginFolder } from "./platform/desktopPaths";
 import { WorkstationDialog } from "./WorkstationDialog";
@@ -23,30 +23,30 @@ export function ReconstructionConsole({ ws, projectOperation = null, openingProj
   const pickerId = useId();
   const methodButton = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ y: number; top: number; moved: boolean } | null>(null);
+  const drag = useRef<{ y: number; moved: boolean } | null>(null);
   const pickerOpen = pickerIndex !== null;
   const methods = reconstruction.methods;
   const wheelMethods = [...methods, ...methods, ...methods];
-  const activeIndex = Math.min(pickerIndex ?? 0, Math.max(0, wheelMethods.length - 1));
-  const activeMethod = wheelMethods[activeIndex];
+  // Keep logical positions stable as the rendered window moves across repeated laps.
+  const activeIndex = pickerIndex ?? 0;
+  const wrapIndex = (index: number, length: number) => ((index % length) + length) % length;
+  const visibleIndices = wheelMethods.length
+    ? Array.from({ length: 7 }, (_, slot) => activeIndex + slot - 3)
+    : [];
   const confirmedIndex = methods.findIndex(entry => entry.id === method);
-  const nearestConfirmedIndex = confirmedIndex < 0 ? -1 : confirmedIndex + methods.length *
-    Math.max(0, Math.min(2, Math.round((activeIndex - confirmedIndex) / methods.length)));
+  const nearestConfirmedIndex = confirmedIndex < 0 ? null : confirmedIndex + methods.length *
+    Math.round((activeIndex - confirmedIndex) / methods.length);
   const desktop = isDesktopRuntime();
 
-  const openPicker = () => setPickerIndex(methods.length + Math.max(0, confirmedIndex));
+  const openPicker = () => {
+    drag.current = null;
+    setPickerIndex(methods.length + Math.max(0, confirmedIndex));
+  };
   const closePicker = () => {
     restorePickerFocus.current = true;
     setPickerIndex(null);
   };
-  const scrollToMethod = (index: number) => {
-    const element = list.current;
-    const row = element?.querySelector<HTMLElement>('[role="option"]');
-    if (!element || !row) return;
-    const next = Math.max(0, Math.min(wheelMethods.length - 1, index));
-    element.scrollTop = next * row.offsetHeight;
-    setPickerIndex(next);
-  };
+  const stepPicker = (steps: number) => setPickerIndex(index => index === null ? null : index + steps);
 
   useLayoutEffect(() => {
     if (!pickerOpen) {
@@ -54,21 +54,14 @@ export function ReconstructionConsole({ ws, projectOperation = null, openingProj
       restorePickerFocus.current = false;
       return;
     }
-    const element = list.current;
-    const row = element?.querySelector<HTMLElement>('[role="option"]');
-    if (!element) return;
-    if (row) element.scrollTop = activeIndex * row.offsetHeight;
-    element.focus({ preventScroll: true });
-    // Subsequent navigation owns scroll position until the picker closes.
+    list.current?.focus({ preventScroll: true });
   }, [pickerOpen]);
   useEffect(() => {
     const element = list.current;
     if (!pickerOpen || !element) return;
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
-      const row = element.querySelector<HTMLElement>('[role="option"]');
-      if (!row || !event.deltaY) return;
-      element.scrollTop = (Math.round(element.scrollTop / row.offsetHeight) + Math.sign(event.deltaY)) * row.offsetHeight;
+      if (event.deltaY) stepPicker(Math.sign(event.deltaY));
     };
     element.addEventListener("wheel", onWheel, { passive: false });
     return () => element.removeEventListener("wheel", onWheel);
@@ -125,9 +118,10 @@ export function ReconstructionConsole({ ws, projectOperation = null, openingProj
   const pluginFolderHint = desktop ? pluginFolderLabel : localize("The reconstruction plugin folder requires the desktop application");
   const methodDisabled = (entry: (typeof reconstruction.methods)[number]) => !canEdit || !entry.enabled || entry.id !== "fdk";
   const confirmMethod = (entry: (typeof reconstruction.methods)[number]) => {
-    if (methodDisabled(entry)) return;
-    setMethod(entry.id);
-    if (completed) setChanging(true);
+    if (!methodDisabled(entry)) {
+      setMethod(entry.id);
+      if (completed) setChanging(true);
+    }
     closePicker();
   };
   const resultVisible = centerView === "reconstruction";
@@ -230,58 +224,59 @@ export function ReconstructionConsole({ ws, projectOperation = null, openingProj
               <div className="recon-workspace__picker-window" aria-hidden="true" />
               <div className="recon-workspace__picker-list" id={pickerId} ref={list} role="listbox" tabIndex={0}
                 aria-label={localize("Reconstruction method")}
-                aria-activedescendant={activeMethod ? `${pickerId}-${activeIndex}` : undefined}
-                onScroll={event => {
-                  const element = event.currentTarget;
-                  const row = element.querySelector<HTMLElement>('[role="option"]');
-                  if (row) setPickerIndex(Math.min(wheelMethods.length - 1, Math.round(element.scrollTop / row.offsetHeight)));
-                }}
+                aria-activedescendant={wheelMethods.length ? `${pickerId}-${activeIndex}` : undefined}
                 onKeyDown={event => {
                   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
                     event.preventDefault();
-                    scrollToMethod(activeIndex + (event.key === "ArrowDown" ? 1 : -1));
-                  } else if (event.key === "Enter" || event.key === " ") {
+                    stepPicker(event.key === "ArrowDown" ? 1 : -1);
+                  } else if ((event.key === "Enter" || event.key === " ") && wheelMethods.length) {
                     event.preventDefault();
-                    if (activeMethod) confirmMethod(activeMethod);
+                    const entry = wheelMethods[wrapIndex(activeIndex, wheelMethods.length)];
+                    if (!methodDisabled(entry)) confirmMethod(entry);
                   }
                 }}
                 onPointerDown={event => {
                   drag.current = null;
-                  if (event.pointerType !== "mouse" || event.button !== 0 || !(event.target as HTMLElement).closest('[role="option"]')) return;
+                  if (!event.isPrimary || event.button !== 0) return;
                   event.preventDefault();
-                  drag.current = { y: event.clientY, top: event.currentTarget.scrollTop, moved: false };
+                  drag.current = { y: event.clientY, moved: false };
                 }}
                 onPointerMove={event => {
                   const start = drag.current;
-                  if (!start || !event.buttons) return;
+                  if (!start || !(event.buttons & 1) || !wheelMethods.length) return;
                   const element = event.currentTarget;
-                  const delta = (start.y - event.clientY) * element.offsetHeight / element.getBoundingClientRect().height;
-                  if (!start.moved && Math.abs(delta) < 4) return;
+                  const step = Number.parseFloat(getComputedStyle(element).getPropertyValue("--reconPickerDragStep"));
+                  const scale = element.getBoundingClientRect().height / element.offsetHeight;
+                  const steps = Math.trunc((start.y - event.clientY) / (step * scale));
+                  if (!steps) return;
                   if (!start.moved) {
                     start.moved = true;
-                    element.style.scrollSnapType = "none";
                     element.setPointerCapture(event.pointerId);
                   }
-                  element.scrollTop = start.top + delta;
+                  start.y -= steps * step * scale;
+                  stepPicker(steps);
                 }}
-                onLostPointerCapture={event => {
-                  event.currentTarget.style.removeProperty("scroll-snap-type");
-                  drag.current = null;
-                }}
-                onPointerUp={() => { drag.current = null; }}
                 onPointerCancel={() => { drag.current = null; }}>
-                {wheelMethods.map((entry, index) => {
+                {visibleIndices.map(index => {
+                  const entry = wheelMethods[wrapIndex(index, wheelMethods.length)];
+                  const offset = index - activeIndex;
+                  const hidden = Math.abs(offset) > 2;
                   const disabled = methodDisabled(entry);
                   const reason = entry.id !== "fdk" ? "Automatic colour processing currently requires FDK"
                     : (!entry.enabled && entry.reason) || startReason;
                   const label = localize(englishDisplayText(entry.label));
-                  return <button key={`${index}-${entry.id}`} id={`${pickerId}-${index}`} type="button" role="option"
+                  return <button key={index} id={`${pickerId}-${index}`} type="button" role="option"
                     className="recon-workspace__picker-option" aria-selected={index === nearestConfirmedIndex}
-                    aria-disabled={disabled} tabIndex={-1} data-offset={index - activeIndex}
+                    aria-disabled={disabled} aria-hidden={hidden || undefined} tabIndex={-1} data-offset={offset}
+                    style={{ "--pickerOffset": offset } as CSSProperties}
                     title={disabled ? localize(englishDisplayText(reason || "Unavailable")) : label}
-                    onClick={() => confirmMethod(entry)}>
-                    <CaretRight className="recon-workspace__picker-mark" weight="fill" aria-hidden="true" />
-                    <span>{label}</span>
+                    onClick={event => {
+                      if (event.button === 0 && !hidden && !drag.current?.moved) confirmMethod(entry);
+                    }}>
+                    <span className="recon-workspace__picker-label">
+                      <i className="recon-workspace__picker-mark" aria-hidden="true" />
+                      {label}
+                    </span>
                   </button>;
                 })}
               </div>

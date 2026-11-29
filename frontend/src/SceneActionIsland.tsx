@@ -12,15 +12,18 @@ interface SceneAction {
   disabledReason?: string | null;
 }
 
-export function SceneActionIsland({ state, summary, detail, tone, actions }: {
+export function SceneActionIsland({ state, summary, detail, tone, progress, actions }: {
   state: string;
   summary: string;
   detail: string;
   tone: string;
+  progress: number | null;
   actions: SceneAction[];
 }) {
   const [open, setOpen] = useState(false);
   const menuId = useId();
+  const showProgress = !open && progress !== null;
+  const toggleLabel = localize(open ? `Close scene actions. Feedback state: ${state}.` : `Open scene actions. Feedback state: ${state}.`);
   const island = useRef<HTMLDivElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -82,11 +85,17 @@ export function SceneActionIsland({ state, summary, detail, tone, actions }: {
         aria-expanded={open}
         aria-controls={menuId}
         aria-haspopup="menu"
-        aria-label={localize(open ? `Close scene actions. Feedback state: ${state}.` : `Open scene actions. Feedback state: ${state}.`)}
+        aria-label={showProgress ? `${toggleLabel} ${progress}%` : toggleLabel}
         title={localize(detail)}
         onClick={() => open ? close() : setOpen(true)}
       >
-        <span className="scene-island__ring"><LineIcon name={state === "UNKNOWN" ? "question" : "pulse"} size={20} /></span>
+        {showProgress ? <span className="scene-island__ring scene-island__ring--progress" aria-hidden="true">
+          <svg className="scene-island__progress-arc" viewBox="0 0 42 42" strokeWidth="2">
+            <circle cx="21" cy="21" r="19" />
+            <circle cx="21" cy="21" r="19" pathLength="100" strokeDasharray={`${progress} 100`} />
+          </svg>
+          {`${progress}%`}
+        </span> : <span className="scene-island__ring"><LineIcon name={state === "UNKNOWN" ? "question" : "pulse"} size={20} /></span>}
         {state === "UNKNOWN" && <span className="scene-island__unknown" aria-hidden="true">{localize("Unknown")}</span>}
       </button>
       <div className="scene-island__content" inert={!open}>
@@ -117,10 +126,8 @@ export function SceneActionIsland({ state, summary, detail, tone, actions }: {
                 }}
               >
                 <LineIcon name={icon} size={20} />
-                <span className="scene-island__item-text">
-                  <span>{localize(label)}</span>
-                  {reason && <span id={reasonId} className="scene-island__reason">{reason}</span>}
-                </span>
+                <span>{localize(label)}</span>
+                {reason && <span id={reasonId} className="sr-only">{reason}</span>}
               </button>
             );
           })}

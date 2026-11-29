@@ -120,6 +120,8 @@
   --reconSelection:        color-mix(in srgb, var(--accent) 12%, var(--panel));
   --islandGlassFallback:   var(--panelHeader);
   --islandShadow:          var(--shadowFloat);
+  --islandRowHeight:       48px;
+  --islandProgressSize:    42px;
   --islandSize:            56px;
   --islandCircle:          50%;
   --islandExpandedWidth:   300px;
@@ -203,6 +205,10 @@
   --fontSizeDialNear: 18px;
   --fontSizeDialActive: 22px;
   --reconPickerRow: 48px;
+  --reconPickerArcRadius: 420px;
+  --reconPickerAngleStep: 5deg;
+  --reconPickerDragStep: 37px;
+  --reconPickerDotNear: 6px;
   --reconPickerWheelHeight: calc(3.75 * var(--reconPickerRow));
   --reconPickerScrim: rgb(0 0 0 / 26%);
   --reconSwitchHeight: 20px;
