@@ -21,7 +21,7 @@ export function ReconstructionConsole({ ws, projectOperation = null, openingProj
   const methodButton = useRef<HTMLButtonElement>(null);
   const dial = useRef<HTMLDivElement>(null);
   const dialOpen = dialIndex !== null;
-  const dialCount = reconstruction.methods.length + 1;
+  const dialCount = Math.max(1, reconstruction.methods.length);
   const activeIndex = (dialIndex ?? 0) % dialCount;
   const openDial = (event: MouseEvent<HTMLButtonElement>) => {
     methodButton.current = event.currentTarget;
@@ -35,7 +35,9 @@ export function ReconstructionConsole({ ws, projectOperation = null, openingProj
     index === null ? null : ((index + steps) % dialCount + dialCount) % dialCount), [dialCount]);
 
   useEffect(() => {
-    if (dialOpen) dial.current?.querySelectorAll<HTMLButtonElement>('[role="option"]')[activeIndex]?.focus({ preventScroll: true });
+    if (!dialOpen || !dial.current) return;
+    const option = dial.current.querySelectorAll<HTMLButtonElement>('[role="option"]')[activeIndex];
+    (option ?? dial.current).focus({ preventScroll: true });
   }, [dialOpen, activeIndex]);
   useEffect(() => {
     const element = dial.current;
@@ -102,9 +104,11 @@ export function ReconstructionConsole({ ws, projectOperation = null, openingProj
   const startReason = cardGateReason || (loadingProject ? "Validating project…" : stale ? "Control service unavailable" : busy ? "Task or device operation occupied" : running ? `Reconstructing · ${percent}%` : completed && !changing ? "Change method to reconstruct again" : pickingCalibration ? "Selecting…" : !reconstruction.unlocked ? reconstruction.message : selectedReason || (!canStart ? reconstruction.message : null));
   const methodLabel = localize(englishDisplayText(selectedMethod?.label || "–"));
   const colourDisabledReason = !canChoose ? localize(englishDisplayText(startReason || "Unavailable")) : undefined;
-  // Start at six o’clock and sweep clockwise, leaving the lower-right quadrant open.
+  const moreMethods = localize("More methods will appear here when registered by the engine");
+  // CSS angles start at three o’clock. Centre the labels on the lower arc.
+  const dialStep = Math.min(32, 120 / Math.max(1, dialCount - 1));
   const dialPosition = (index: number): CSSProperties => ({
-    "--dial-angle": `${dialCount === 1 ? 360 : 90 + index * 270 / (dialCount - 1)}deg`,
+    "--dial-angle": `${90 + ((dialCount - 1) / 2 - index) * dialStep}deg`,
   } as CSSProperties);
   return <div className="recon-workspace" aria-busy={loadingProject} onBlur={event => {
     if (dialOpen && event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setDialIndex(null);
@@ -166,11 +170,13 @@ export function ReconstructionConsole({ ws, projectOperation = null, openingProj
         <button type="button" className="recon-workspace__method-trigger"
           aria-haspopup="listbox" aria-expanded={dialOpen} aria-controls={dialOpen ? dialId : undefined}
           onClick={openDial}>{methodLabel}</button>
-        <button type="button" className="recon-workspace__method-add" aria-label={localize("Change method")}
-          aria-haspopup="listbox" aria-expanded={dialOpen} aria-controls={dialOpen ? dialId : undefined}
-          onClick={openDial}>+</button>
+        <span className="recon-workspace__method-add-slot" title={moreMethods}>
+          <button type="button" className="recon-workspace__method-add" disabled aria-label={moreMethods}>
+            <span aria-hidden="true">+</span>
+          </button>
+        </span>
       </div>
-      {dialOpen && <div className="recon-workspace__dial" ref={dial} onPointerDown={event => {
+      {dialOpen && <div className="recon-workspace__dial" ref={dial} tabIndex={-1} onPointerDown={event => {
         if (event.target === event.currentTarget) event.preventDefault();
       }} onClick={event => {
         if (event.target === event.currentTarget) closeDial();
@@ -198,15 +204,8 @@ export function ReconstructionConsole({ ws, projectOperation = null, openingProj
                 setMethod(entry.id);
                 if (completed) setChanging(true);
                 closeDial();
-              }}><span className="recon-workspace__dial-label">{label}</span></button>;
+              }}><span className="recon-workspace__dial-dot" aria-hidden="true" /><span className="recon-workspace__dial-label">{label}</span></button>;
           })}
-          <button type="button" role="option" className="recon-workspace__dial-option recon-workspace__dial-add"
-            aria-selected={false} aria-disabled="true"
-            tabIndex={activeIndex === dialCount - 1 ? 0 : -1} style={dialPosition(dialCount - 1)}
-            aria-label={localize("More algorithms will appear here when registered by the engine")}
-            title={localize("More algorithms will appear here when registered by the engine")}>
-            <span aria-hidden="true">+</span>
-          </button>
         </div>
       </div>}
     </section>

@@ -1021,7 +1021,7 @@ export const zhCN: Readonly<Record<string, string>> = {
   "Colour responses · materials unverified": "色彩响应 · 材料未验证",
   "Error details…": "错误详情…",
   "Cancel method change": "取消方法更改",
-  "More algorithms will appear here when registered by the engine": "更多算法将在此出现（由引擎注册后显示）",
+  "More methods will appear here when registered by the engine": "更多方法将在此出现（由引擎注册后显示）",
   "Change method": "更换方法",
   "Result": "结果",
   "MIP": "最大强度投影",

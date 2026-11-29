@@ -1314,16 +1314,34 @@ i.tone-danger { background: var(--danger); }
   color: var(--textPrimary);
 }
 .recon-workspace__method-controls { display: flex; gap: var(--space2); }
-.recon-workspace__method-trigger { flex: 1; height: var(--controlHeight); }
-.recon-workspace .recon-workspace__method-add {
-  width: var(--controlHeight);
+.recon-workspace__method-trigger {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space1);
   height: var(--controlHeight);
+}
+.recon-workspace__method-trigger::after {
+  content: "";
+  width: var(--space2Half);
+  height: var(--space2Half);
+  border: solid currentColor;
+  border-width: 0 1px 1px 0;
+  rotate: 45deg;
+}
+.recon-workspace__method-add-slot { flex: 0 0 auto; cursor: not-allowed; }
+.recon-workspace .recon-workspace__method-add {
+  display: grid;
+  place-items: center;
+  inline-size: var(--controlHeight);
+  block-size: var(--controlHeight);
   padding: 0;
-  border: 1px solid var(--accent);
+  border: 1px solid var(--lineField);
   border-radius: var(--radiusRound);
-  background: transparent;
-  color: var(--accent);
-  font-size: var(--fontSizeDialActive);
+  color: var(--textMuted);
+  font-size: var(--fontSizeDialNear);
+  pointer-events: none;
 }
 .recon-workspace :is(.recon-workspace__colour-modes, .recon-workspace__view-controls) button[aria-pressed="true"] {
   border-color: var(--accent);
@@ -1340,11 +1358,11 @@ i.tone-danger { background: var(--danger); }
   backdrop-filter: var(--reconFrostBlur);
 }
 .recon-workspace__dial {
-  --dial-radius: 96px;
+  --dial-radius: 112px;
   position: absolute;
   z-index: 2;
-  top: 50%;
-  right: 16%;
+  top: calc(50% - var(--space4));
+  right: 24%;
   width: calc(2 * var(--dial-radius));
   height: calc(2 * var(--dial-radius));
   translate: 50% -50%;
@@ -1356,83 +1374,68 @@ i.tone-danger { background: var(--danger); }
   border: 1px solid var(--lineField);
   border-bottom-color: transparent;
   border-radius: var(--radiusRound);
-  rotate: -45deg;
+  rotate: 180deg;
   pointer-events: none;
 }
 @keyframes recon-dial-in { from { opacity: 0; } }
 .recon-workspace .recon-workspace__dial-option {
-  --dial-ink: var(--textMuted);
-  --dial-dot: var(--textMuted);
-  --dial-dot-size: 8px;
+  --dial-ink: var(--reconDialInkMid);
+  --dial-dot-size: var(--reconDialDotMid);
   position: absolute;
   top: 50%;
   left: 50%;
   translate: -50% -50%;
-  display: grid;
-  place-items: center;
   width: var(--space6);
   height: var(--space6);
   padding: 0;
   border: 0;
   border-radius: var(--radiusRound);
-  transform: rotate(var(--dial-angle)) translateX(var(--dial-radius)) rotate(calc(-1 * var(--dial-angle)));
+  transform: rotate(var(--dial-angle)) translateX(var(--dial-radius)) rotate(-90deg);
   background: transparent;
   color: var(--dial-ink);
   font-size: var(--fontSizeDialOption);
   font-weight: var(--fontWeightRegular);
 }
-.recon-workspace__dial-option:not(.recon-workspace__dial-add)::before {
-  content: "";
+.recon-workspace__dial-dot {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
   width: var(--dial-dot-size);
   height: var(--dial-dot-size);
   border-radius: var(--radiusRound);
-  background: var(--dial-dot);
+  background: currentColor;
 }
 .recon-workspace__dial-label {
   position: absolute;
+  top: 50%;
+  left: 50%;
   white-space: nowrap;
-  transform: translate(
-    calc(cos(var(--dial-angle)) * (50% + var(--space2Half))),
-    calc(sin(var(--dial-angle)) * (50% + var(--space2Half)))
-  );
+  transform: translate(-50%, calc(var(--dial-dot-size) / 2 + var(--space2Half)));
 }
 .recon-workspace .recon-workspace__dial-option[data-distance="0"] {
-  --dial-ink: var(--textPrimary);
-  --dial-dot: var(--textPrimary);
-  --dial-dot-size: 14px;
+  --dial-ink: var(--reconDialInkActive);
+  --dial-dot-size: var(--reconDialDotActive);
   z-index: 1;
   font-size: var(--fontSizeDialActive);
-  font-weight: var(--fontWeightTitle);
+  font-weight: var(--fontWeightBold);
 }
 .recon-workspace .recon-workspace__dial-option[data-distance="1"] {
-  --dial-ink: var(--textSecondary);
-  --dial-dot: var(--textSecondary);
-  --dial-dot-size: 11px;
-  font-size: var(--fontSizeBody);
-  font-weight: var(--fontWeightStrong);
+  --dial-ink: var(--reconDialInkNear);
+  --dial-dot-size: var(--reconDialDotNear);
+  font-size: var(--fontSizeDialNear);
+  font-weight: var(--fontWeightMedium);
 }
 .recon-workspace .recon-workspace__dial-option[data-distance="3"] {
-  --dial-ink: var(--textDisabled);
-  --dial-dot: var(--lineField);
-  --dial-dot-size: 6px;
+  --dial-ink: var(--reconDialInkFar);
+  --dial-dot-size: var(--reconDialDotFar);
   font-size: var(--fontSizeDialDistant);
 }
 .recon-workspace .recon-workspace__dial-option[aria-selected="true"] {
   --dial-ink: var(--accent);
-  --dial-dot: var(--accent);
 }
 .recon-workspace .recon-workspace__dial-option[aria-disabled="true"] {
   cursor: not-allowed;
-}
-.recon-workspace .recon-workspace__dial-add {
-  width: var(--controlHeightCompact);
-  height: var(--controlHeightCompact);
-  min-height: 0;
-  padding: 0;
-  border: 1px solid var(--accent);
-  border-radius: var(--radiusRound);
-  background: var(--accentSoft);
-  color: var(--accent);
 }
 @media (prefers-reduced-motion: reduce) {
   .recon-workspace__dial { animation: none; }

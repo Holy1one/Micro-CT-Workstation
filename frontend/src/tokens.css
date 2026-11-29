@@ -121,6 +121,10 @@
   --islandBlur:            blur(22px) saturate(140%);
   --reconFrost:            color-mix(in srgb, var(--panel) 60%, transparent);
   --reconFrostBlur:        blur(10px);
+  --reconDialInkActive:    #171717;
+  --reconDialInkNear:      #4c4c4c;
+  --reconDialInkMid:       #737373;
+  --reconDialInkFar:       #929292;
   --reconSelection:        color-mix(in srgb, var(--accent) 12%, var(--panel));
   --islandGlassFallback:   var(--panelHeader);
   --islandShadow:          var(--shadowFloat);
@@ -212,7 +216,12 @@
   --fontSizeTitle: 20px;
   --fontSizeDialOption: 15px;
   --fontSizeDialDistant: 13px;
-  --fontSizeDialActive: 18px;
+  --fontSizeDialNear: 18px;
+  --fontSizeDialActive: 22px;
+  --reconDialDotActive: 16px;
+  --reconDialDotNear: 12px;
+  --reconDialDotMid: 9px;
+  --reconDialDotFar: 7px;
   --fontSizeSection: 16px;
   --fontSizeReadout: 22px;
   --controlHeight: 36px;
@@ -224,6 +233,7 @@
   --fontWeightSection: 500;
   --fontWeightBody: 400;
   --fontWeightStrong: 500;
+  --fontWeightBold: 700;
 
   /* One shared bilingual stack for every semantic role. Inter keeps Latin and
      numbers identical across locales; CJK uses genuine matching weight steps.
@@ -291,6 +301,10 @@
   --canvasShadow:        rgba(0, 0, 0, 0.55);
 
   --textPrimary:   #E7EDF2;
+  --reconDialInkActive: #f2f2f2;
+  --reconDialInkNear:   #cccccc;
+  --reconDialInkMid:    #a6a6a6;
+  --reconDialInkFar:    #858585;
   --textSecondary: #B2BDC8;
   --textMuted:     #A1ADBA;
   --textDisabled:  #778491;
