@@ -1247,11 +1247,9 @@ i.tone-danger { background: var(--danger); }
   flex: 1 1 auto;
   display: grid;
   grid-template-areas:
-    "top top top"
     "facts colour method"
     "facts view view";
   grid-template-columns: minmax(0, 1.2fr) repeat(2, minmax(0, 1fr));
-  grid-template-rows: repeat(3, auto);
   align-content: start;
   gap: var(--space3);
   padding: var(--space2) var(--space3);
@@ -1262,29 +1260,38 @@ i.tone-danger { background: var(--danger); }
   font-size: var(--fontSizeBody);
   line-height: 1.25;
 }
-.recon-workspace__top { grid-area: top; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--space2); }
-.recon-workspace__steps { display: flex; gap: var(--space4); color: var(--textMuted); font-size: var(--fontSizeLabel); }
-.recon-workspace__steps span { padding-bottom: var(--space1); border-bottom: 2px solid transparent; }
-.recon-workspace__steps .is-current { color: var(--accent); border-color: var(--accent); }
-.recon-workspace__steps .is-complete { color: var(--textSecondary); }
 .recon-workspace__facts { grid-area: facts; display: flex; flex-direction: column; gap: var(--space1); }
 .recon-workspace__facts > strong { font-size: var(--fontSizeBody); font-weight: var(--fontWeightTitle); }
-.recon-workspace__intro, .recon-workspace__reason { margin: 0; color: var(--textSecondary); font-weight: var(--fontWeightRegular); }
-.recon-workspace__reason { font-size: var(--fontSizeHint); }
+.recon-workspace__intro, .recon-workspace__reason {
+  margin: 0;
+  color: var(--textMuted);
+  font-size: var(--fontSizeMicro);
+  font-weight: var(--fontWeightRegular);
+  line-height: 1.4;
+}
 .recon-workspace__fact-list { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space2); margin: var(--space1) 0 0; align-items: baseline; }
 .recon-workspace__fact-list dt { color: var(--textSecondary); font-size: var(--fontSizeHint); font-weight: var(--fontWeightRegular); }
 .recon-workspace__fact-list dd { margin: 0; color: var(--textPrimary); font-size: var(--fontSizeBody); font-weight: var(--fontWeightMedium); overflow-wrap: anywhere; }
 .recon-workspace__fact-list dd.is-muted { color: var(--textMuted); }
-.recon-workspace__action { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space2); }
+.recon-workspace__action {
+  display: grid;
+  gap: var(--space1);
+  margin-top: var(--space2);
+  padding-top: var(--space2);
+  border-top: 1px solid var(--lineSoft);
+}
 .recon-workspace__card { min-width: 0; padding: var(--space3); border: 1px solid var(--lineSoft); border-radius: var(--radiusGroup); }
 .recon-workspace__card h3 { margin: 0 0 var(--space2); font-size: var(--fontSizeSection); font-weight: var(--fontWeightSection); }
-.recon-workspace__facts h3 { margin-bottom: var(--space1); }
 .recon-workspace button { font-family: var(--fontUi); font-size: var(--fontSizeLabel); font-weight: var(--fontWeightStrong); line-height: 1.25; border-radius: var(--radiusControl); }
-.recon-workspace .recon-workspace__primary { min-height: var(--controlHeight); padding: var(--space1) var(--space2); background: var(--actionFill); color: var(--onAccent); }
+.recon-workspace .recon-workspace__primary, .recon-workspace .recon-workspace__open-project {
+  min-height: var(--controlHeight);
+  padding: var(--space1) var(--space2);
+}
+.recon-workspace .recon-workspace__primary { background: var(--actionFill); color: var(--onAccent); }
 .recon-workspace .recon-workspace__text-action { min-height: var(--space6); padding: 0 var(--space1); border: 0; background: transparent; color: var(--textSecondary); }
 .recon-workspace .recon-workspace__text-action:hover:not(:disabled) { background: var(--neutralSoft); }
 .recon-workspace__colour-card { grid-area: colour; }
-.recon-workspace__method-card { grid-area: method; position: relative; }
+.recon-workspace__method-card { grid-area: method; }
 .recon-workspace__view-card { grid-area: view; }
 .recon-workspace__colour-modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space2); }
 .recon-workspace__view-controls { display: flex; flex-wrap: wrap; gap: var(--space2); }
@@ -1316,30 +1323,27 @@ i.tone-danger { background: var(--danger); }
   position: absolute;
   z-index: 2;
   top: 50%;
-  left: 50%;
+  right: 16%;
   width: calc(2 * var(--dial-radius));
   height: calc(2 * var(--dial-radius));
-  translate: -50% -50%;
-  border: 1px solid var(--lineField);
-  border-radius: var(--radiusRound);
+  translate: 50% -50%;
   animation: recon-dial-in var(--durFeedback) var(--easeControl);
 }
+.recon-workspace__dial-arc {
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--lineField);
+  border-bottom-color: transparent;
+  border-radius: var(--radiusRound);
+  rotate: -45deg;
+  pointer-events: none;
+}
 @keyframes recon-dial-in { from { opacity: 0; } }
-.recon-workspace .recon-workspace__dial-center,
 .recon-workspace .recon-workspace__dial-option {
   position: absolute;
   top: 50%;
   left: 50%;
   translate: -50% -50%;
-}
-.recon-workspace .recon-workspace__dial-center {
-  width: 56px;
-  height: 56px;
-  padding: 0;
-  border-radius: var(--radiusRound);
-  background: var(--panel);
-}
-.recon-workspace .recon-workspace__dial-option {
   display: grid;
   place-items: center;
   min-height: var(--controlHeight);
@@ -1359,8 +1363,23 @@ i.tone-danger { background: var(--danger); }
   font-weight: var(--fontWeightTitle);
 }
 .recon-workspace .recon-workspace__dial-option[aria-disabled="true"] {
-  color: var(--textDisabled);
   cursor: not-allowed;
+}
+.recon-workspace .recon-workspace__dial-option[aria-disabled="true"]:not(.recon-workspace__dial-add) {
+  color: var(--textDisabled);
+}
+.recon-workspace .recon-workspace__dial-add {
+  width: var(--controlHeightCompact);
+  height: var(--controlHeightCompact);
+  min-height: 0;
+  padding: 0;
+  border: 1px solid var(--accent);
+  border-radius: var(--radiusRound);
+  background: var(--accentSoft);
+  color: var(--accent);
+}
+.recon-workspace .recon-workspace__dial-add[aria-selected="true"] {
+  background: var(--reconSelection);
 }
 @media (prefers-reduced-motion: reduce) {
   .recon-workspace__dial { animation: none; }

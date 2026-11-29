@@ -93,14 +93,14 @@ export function ReconstructionConsole({ ws, projectOperation = null, openingProj
   const title = loadingProject ? "Opening scan project…" : projectFailed ? "Scan project could not be opened" : projectCancelled ? "Project opening cancelled"
     : cardBlocked ? "Verified card import required"
     : failed ? "Reconstruction failed" : running ? `Reconstructing · ${percent}%` : completed ? "Result cached" : reconstruction.unlocked ? "Ready to reconstruct" : noDataset ? "No scan project loaded" : "Awaiting sealed scan";
-  const step = noDataset ? 0 : completed ? 3 : running || failed ? 2 : 1;
   const selectedMethod = reconstruction.methods.find(entry => entry.id === method);
   const selectedReason = selectedMethod?.reason;
   const startReason = cardGateReason || (loadingProject ? "Validating project…" : stale ? "Control service unavailable" : busy ? "Task or device operation occupied" : running ? `Reconstructing · ${percent}%` : completed && !changing ? "Change method to reconstruct again" : pickingCalibration ? "Selecting…" : !reconstruction.unlocked ? reconstruction.message : selectedReason || (!canStart ? reconstruction.message : null));
   const methodLabel = localize(englishDisplayText(selectedMethod?.label || "–"));
   const colourDisabledReason = !canChoose ? localize(englishDisplayText(startReason || "Unavailable")) : undefined;
+  // Start at six o’clock and sweep clockwise, leaving the lower-right quadrant open.
   const dialPosition = (index: number): CSSProperties => ({
-    "--dial-angle": `${index / dialCount * 360 - 45}deg`,
+    "--dial-angle": `${dialCount === 1 ? 360 : 90 + index * 270 / (dialCount - 1)}deg`,
   } as CSSProperties);
   return <div className="recon-workspace" aria-busy={loadingProject} onBlur={event => {
     if (dialOpen && event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setDialIndex(null);
@@ -111,24 +111,7 @@ export function ReconstructionConsole({ ws, projectOperation = null, openingProj
       closeDial();
     }
   }}>
-    <div className="recon-workspace__top" inert={dialOpen}>
-      <nav className="recon-workspace__steps" aria-label={localize("Reconstruction steps")}>{["Dataset", "Parameters", "Reconstruct", "Result"].map((label, index) => <span key={label} className={index === step ? "is-current" : index < step ? "is-complete" : ""} aria-current={index === step ? "step" : undefined}>{localize(label)}</span>)}</nav>
-      <div className="recon-workspace__action">
-        {noDataset ? <>
-          <button className="recon-workspace__primary" disabled={loadingProject || Boolean(openProjectReason)} onClick={onOpenProject}>{localize(loadingProject ? "Validating project…" : "Open Scan Project…")}</button>
-          {openProjectReason && <p className="recon-workspace__reason">{localize(englishDisplayText(openProjectReason))}</p>}
-        </> : <>
-          <button className="recon-workspace__primary" disabled={!canStart} onClick={() => {
-            setChanging(false);
-            onStartReconstruction(method, { mode, ...(mode === "multicolor" && calibration ? { materialCalibrationPath: calibration } : {}) });
-          }}>{localize(loadingProject ? "Validating project…" : running ? `Reconstructing · ${percent}%` : completed && !changing ? "Reconstruction complete" : failed ? "Retry reconstruction" : cardBlocked ? "Import and verify card data first" : "Start reconstruction")}</button>
-          {!canStart && startReason && <p className="recon-workspace__reason">{localize(englishDisplayText(startReason))}</p>}
-          {(failed || changing) && <button className="recon-workspace__text-action" disabled={loadingProject} onClick={() => failed ? setDetails("reconstruction") : setChanging(false)}>{localize(failed ? "Error details…" : "Cancel method change")}</button>}
-        </>}
-      </div>
-    </div>
     <section className="recon-workspace__card recon-workspace__facts" inert={dialOpen}>
-      <h3>{localize("Basic information")}</h3>
       <strong className={projectFailed || failed || cardBlocked ? "tone-danger" : ""} role="status">{localize(title)}</strong>
       {noDataset && !loadingProject && <p className="recon-workspace__intro">{localize("Open a completed scan project first, then choose a method and view")}</p>}
       {cardBlocked && <p className="recon-workspace__gate" role="status">{localize(cardGateReason)}</p>}
@@ -146,6 +129,19 @@ export function ReconstructionConsole({ ws, projectOperation = null, openingProj
         : cardBlocked ? <div className="recon-workspace__progress"><span>{localize(cardGateReason)}</span></div>
         : noDataset ? null
         : <div className="recon-workspace__progress" role="progressbar" aria-label={localize("Reconstruction progress")} aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}><span className="recon-workspace__progress-track"><i style={{ width: `${percent}%` }} /></span><b>{localize(percent)}%</b></div>}
+      <div className="recon-workspace__action">
+        {noDataset ? <>
+          <button className="recon-workspace__open-project" disabled={loadingProject || Boolean(openProjectReason)} onClick={onOpenProject}>{localize(loadingProject ? "Validating project…" : "Open Scan Project…")}</button>
+          {openProjectReason && <p className="recon-workspace__reason">{localize(englishDisplayText(openProjectReason))}</p>}
+        </> : <>
+          <button className="recon-workspace__primary" disabled={!canStart} onClick={() => {
+            setChanging(false);
+            onStartReconstruction(method, { mode, ...(mode === "multicolor" && calibration ? { materialCalibrationPath: calibration } : {}) });
+          }}>{localize(loadingProject ? "Validating project…" : running ? `Reconstructing · ${percent}%` : completed && !changing ? "Reconstruction complete" : failed ? "Retry reconstruction" : cardBlocked ? "Import and verify card data first" : "Start reconstruction")}</button>
+          {!canStart && startReason && <p className="recon-workspace__reason">{localize(englishDisplayText(startReason))}</p>}
+          {(failed || changing) && <button className="recon-workspace__text-action" disabled={loadingProject} onClick={() => failed ? setDetails("reconstruction") : setChanging(false)}>{localize(failed ? "Error details…" : "Cancel method change")}</button>}
+        </>}
+      </div>
     </section>
     <section className="recon-workspace__card recon-workspace__colour-card" inert={dialOpen}>
       <h3>{localize("Colour mode")}</h3>
@@ -163,22 +159,22 @@ export function ReconstructionConsole({ ws, projectOperation = null, openingProj
       <h3>{localize("Method")}</h3>
       <button type="button" className="recon-workspace__method-trigger" ref={methodButton}
         aria-haspopup="listbox" aria-expanded={dialOpen} aria-controls={dialOpen ? dialId : undefined}
-        onClick={() => setDialIndex(0)}>
+        onClick={() => setDialIndex(Math.max(0, reconstruction.methods.findIndex(entry => entry.id === method)))}>
         {methodLabel} · {localize("Change method")}
       </button>
-      {dialOpen && <div className="recon-workspace__dial" ref={dial} onKeyDown={event => {
+      {dialOpen && <div className="recon-workspace__dial" ref={dial} onPointerDown={event => {
+        if (event.target === event.currentTarget) event.preventDefault();
+      }} onClick={event => {
+        if (event.target === event.currentTarget) closeDial();
+      }} onKeyDown={event => {
         if (event.key === "ArrowDown" || event.key === "ArrowUp") {
           event.preventDefault();
           moveDial(event.key === "ArrowDown" ? 1 : -1);
         } else if (event.key === "Tab") {
           event.preventDefault();
-          const target = event.target === event.currentTarget.firstElementChild
-            ? '[role="option"][aria-selected="true"]' : ".recon-workspace__dial-center";
-          event.currentTarget.querySelector<HTMLButtonElement>(target)?.focus({ preventScroll: true });
         }
       }}>
-        <button type="button" className="recon-workspace__dial-center" onClick={closeDial}
-          aria-label={localize("Close method picker") + " · " + methodLabel}>{methodLabel}</button>
+        <span className="recon-workspace__dial-arc" aria-hidden="true" />
         <div role="listbox" id={dialId} aria-label={localize("Reconstruction method")}>
           {reconstruction.methods.map((entry, index) => {
             const disabled = !canEdit || !entry.enabled || entry.id !== "fdk";
@@ -195,7 +191,7 @@ export function ReconstructionConsole({ ws, projectOperation = null, openingProj
                 closeDial();
               }}>{label}</button>;
           })}
-          <button type="button" role="option" className="recon-workspace__dial-option"
+          <button type="button" role="option" className="recon-workspace__dial-option recon-workspace__dial-add"
             aria-selected={activeIndex === dialCount - 1} aria-disabled="true"
             tabIndex={activeIndex === dialCount - 1 ? 0 : -1} style={dialPosition(dialCount - 1)}
             aria-label={localize("More algorithms will appear here when registered by the engine")}
@@ -206,7 +202,6 @@ export function ReconstructionConsole({ ws, projectOperation = null, openingProj
       </div>}
     </section>
     <section className="recon-workspace__card recon-workspace__view-card" inert={dialOpen}>
-        <h3>{localize("Other settings")}</h3>
         <div className="recon-workspace__view-controls">
           <button onClick={onShowEquipment} aria-pressed={centerView === "equipment"}>{localize("Equipment")}</button>
           <button disabled={loadingProject || !completed} onClick={onOpenReconstruction} aria-pressed={centerView === "reconstruction"}>{localize("Result")}</button>
