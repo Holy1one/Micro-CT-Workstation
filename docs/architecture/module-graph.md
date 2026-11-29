@@ -96,7 +96,7 @@ flowchart LR
 | `engine-core` | `device-turntable` | serial-protocol | strong | Motion, warning, emergency stop, and CAPTURE_DONE use the external Nano protocol. |
 | `ui-shell` | `scene` | ui-contract | strong | The application supplies angleKnown, signed rotationDirection, task identity and feedback freshness; scene interpolation must never predict device motion or update scan state. |
 | `scene` | `ui-shell` | design-token-contract | medium | Scene colors and visibility semantics must follow the shared theme and safety state. |
-| `ui-shell` | `platform` | platform-service | medium | Directory selection and log export cross the browser-to-desktop boundary. |
+| `ui-shell` | `platform` | platform-service | medium | Directory selection, revealing the existing reconstruction plugin folder, and log export cross the browser-to-desktop boundary. |
 | `ui-shell` | `desktop-shell` | independent-capture-preview | strong | Capture-ID-only IPC resolves engine registration, rechecks byte bounds/hash and rejects stale descriptors without renderer paths. |
 | `desktop-shell` | `engine-core` | software-update-maintenance-authority | strong | Install/replace requires matching session/operation maintenanceLocked ready report with device cleanup and no transactions before EOF and owned-process exit zero. |
 | `ui-shell` | `desktop-shell` | signed-software-update-ipc | strong | Restricted update check/download/status/cancel/confirm actions share verified state and never accept renderer endpoints, keys or package paths. |

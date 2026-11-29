@@ -146,7 +146,7 @@
       "to": "platform",
       "type": "platform-service",
       "strength": "medium",
-      "reason": "Directory selection and log export cross the browser-to-desktop boundary."
+      "reason": "Directory selection, revealing the existing reconstruction plugin folder, and log export cross the browser-to-desktop boundary."
     },
     {
       "reason": "Capture-ID-only IPC resolves engine registration, rechecks byte bounds/hash and rejects stale descriptors without renderer paths.",

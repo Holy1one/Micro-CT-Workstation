@@ -5,11 +5,13 @@
  */
 
 import { invoke } from "@tauri-apps/api/core";
+import { join, localDataDir } from "@tauri-apps/api/path";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { localize } from "../i18n";
 
 /** Returns whether the page is running inside the Tauri desktop shell. */
 export function isDesktopRuntime(): boolean {
+  if (typeof window === "undefined") return false;
   const runtimeWindow = window as Window & {
     __TAURI_INTERNALS__?: unknown;
     __TAURI__?: unknown;
@@ -64,6 +66,12 @@ export async function revealDirectory(path: string): Promise<string> {
     throw new Error("Opening a folder requires the desktop application");
   }
   return invoke<string>("open_directory_in_shell", { path });
+}
+
+/** Resolves the reconstruction plugin directory and reveals it through the desktop shell. */
+export async function openReconstructionPluginFolder(): Promise<string> {
+  if (!isDesktopRuntime()) throw new Error("The reconstruction plugin folder requires the desktop application");
+  return revealDirectory(await join(await localDataDir(), "Micro-CT Workstation", "reconstruction-plugins"));
 }
 
 /**

@@ -13,6 +13,7 @@ import type { ReactNode } from "react";
 
 export type LineIconName =
   | "task-new"
+  | "plus"
   | "folder"
   | "folder-open"
   | "history"
@@ -52,6 +53,7 @@ const STROKE = {
 } as const;
 
 const PATHS: Record<LineIconName, ReactNode> = {
+  plus: <path {...STROKE} d="M12 4v16M4 12h16" />,
   /* File — new scan task: document with a plus. */
   "task-new": (
     <g {...STROKE}>

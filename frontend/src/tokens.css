@@ -119,8 +119,7 @@
   --islandFade:            160ms;
   --islandGlass:           color-mix(in srgb, var(--panelHeader) 45%, transparent);
   --islandBlur:            blur(22px) saturate(140%);
-  --reconFrost:            color-mix(in srgb, var(--panel) 60%, transparent);
-  --reconFrostBlur:        blur(10px);
+  --reconFrost:            color-mix(in srgb, var(--panel) 65%, var(--lineField));
   --reconDialInkActive:    #171717;
   --reconDialInkNear:      #4c4c4c;
   --reconDialInkMid:       #737373;
@@ -218,10 +217,8 @@
   --fontSizeDialDistant: 13px;
   --fontSizeDialNear: 18px;
   --fontSizeDialActive: 22px;
-  --reconDialDotActive: 16px;
-  --reconDialDotNear: 12px;
-  --reconDialDotMid: 9px;
-  --reconDialDotFar: 7px;
+  --reconPickerRow: 48px;
+  --reconPickerWidth: 216px;
   --fontSizeSection: 16px;
   --fontSizeReadout: 22px;
   --controlHeight: 36px;
