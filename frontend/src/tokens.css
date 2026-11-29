@@ -117,7 +117,11 @@
   --islandMorph:           320ms;
   --islandStagger:         36ms;
   --islandFade:            160ms;
-  --islandGlass:           var(--panelHeaderGlass);
+  --islandGlass:           color-mix(in srgb, var(--panelHeader) 45%, transparent);
+  --islandBlur:            blur(22px) saturate(140%);
+  --reconFrost:            color-mix(in srgb, var(--panel) 60%, transparent);
+  --reconFrostBlur:        blur(10px);
+  --reconSelection:        color-mix(in srgb, var(--accent) 12%, var(--panel));
   --islandGlassFallback:   var(--panelHeader);
   --islandShadow:          var(--shadowFloat);
   --islandSize:            56px;
@@ -191,6 +195,7 @@
   --radiusChip:    8px;
   --radiusGroup:   10px;
   --radiusControl: 9px;
+  --radiusRound:   50%;
   --radiusSmall:   6px;
   --space1: 4px;  --space2: 8px;  --space3: 12px;
   --space2Half: 10px;
@@ -205,6 +210,8 @@
   --fontSizeLabel: 14px;
   --fontSizeBody: 16px;
   --fontSizeTitle: 20px;
+  --fontSizeDialOption: 15px;
+  --fontSizeDialActive: 18px;
   --fontSizeSection: 16px;
   --fontSizeReadout: 22px;
   --controlHeight: 36px;
@@ -310,7 +317,7 @@
   --islandMorph:           320ms;
   --islandStagger:         36ms;
   --islandFade:            160ms;
-  --islandGlass:           var(--panelHeaderGlass);
+  --islandGlass:           color-mix(in srgb, var(--panelHeader) 45%, transparent);
   --islandGlassFallback:   var(--panelHeader);
   --islandShadow:          var(--shadowFloat);
   --islandSize:            56px;
