@@ -555,10 +555,22 @@ impl Engine {
             "turntable_disconnect"=>{
                 self.connection_control_allowed()?;
                 let nano=self.nano.as_ref().cloned().ok_or("NANO_NOT_CONNECTED")?;
+                let xray=self.xray.clone();
+                let engine_beam_on=self.beam_on;
                 self.enqueue_device("turntable","disconnect",move |_|{
                     nano.stop().map_err(|e|e.to_string())?;
-                    nano.set_xray_warning(false).map_err(|e|e.to_string())?;
-                    Ok(Box::new(|engine|{engine.nano=None;engine.connected=false;engine.homed=false;engine.reference_verified_this_process=false;engine.preflight=false;Ok(())}))
+                    let health=xray.as_ref().map(|xray|xray.health());
+                    let beam_state=crate::observed_xray_beam_state(health.as_ref(),engine_beam_on);
+                    if beam_state=="off" {
+                        nano.set_xray_warning(false).map_err(|e|e.to_string())?;
+                    }
+                    nano.skip_warning_clear_on_disconnect();
+                    Ok(Box::new(move |engine|{
+                        if beam_state!="off" {
+                            engine.log("WARN","turntable",&format!("Nano warning retained on disconnect: X-ray output is {}",beam_state.to_ascii_uppercase()));
+                        }
+                        engine.nano=None;engine.connected=false;engine.homed=false;engine.reference_verified_this_process=false;engine.preflight=false;Ok(())
+                    }))
                 })
             }
             "camera_connect"=>self.enqueue_camera_connect(payload),
@@ -599,8 +611,16 @@ impl Engine {
                 if self.xray.is_none(){return Err("XRAY_NOT_CONNECTED");}
                 if !self.set_kv_confirmed || !self.set_ua_confirmed {return Err("XRAY_SETPOINT_CONFIRMATION_REQUIRED");}
                 let mut xray=self.xray.as_ref().cloned().ok_or("XRAY_NOT_CONNECTED")?;
+                let nano=self.nano.clone();
                 let max=self.max_xray_sec;
-                self.enqueue_device("xray","beam_on",move |cancel|{let health=xray.beam_on_shared(cancel,Instant::now()+Duration::from_secs(u64::from(max))).map_err(|e|e.to_string())?;Ok(Box::new(move |engine|{engine.cached_xray_health=Some(health);engine.beam_on=true;Ok(())}))})
+                self.enqueue_device("xray","beam_on",move |cancel|{
+                    if let Some(nano)=nano {
+                        nano.set_xray_warning_cancelled(true,cancel.clone())
+                            .map_err(|error|format!("XRAY_WARNING ON failed: {error}"))?;
+                    }
+                    let health=xray.beam_on_shared(cancel,Instant::now()+Duration::from_secs(u64::from(max))).map_err(|e|e.to_string())?;
+                    Ok(Box::new(move |engine|{engine.cached_xray_health=Some(health);engine.beam_on=true;Ok(())}))
+                })
             }
             "send_voltage"|"send_current"=>{
                 self.manual_control_allowed()?;
@@ -764,6 +784,9 @@ impl Engine {
     }
     fn enqueue_camera_control(&mut self,command:&str,payload:Value)->Result<(),&'static str> {
         if command=="camera_live_view_stop" && self.camera.is_none(){return Ok(());}
+        if command=="camera_live_view_stop" && self.camera_stop_operation.as_ref().is_some_and(|(id,_)|
+            self.operations.history.iter().any(|op|op.operation_id==*id&&matches!(op.status.as_str(),"queued"|"running"|"cancelling"))
+        ) {return Ok(());}
         // Stop Live View remains available during task occupation and cleanup.
         if matches!(command,"camera_read_properties"|"camera_live_view_read"){self.connection_control_allowed()?;}
         else if command!="camera_live_view_stop"{self.manual_control_allowed()?;}
@@ -1127,46 +1150,53 @@ impl Engine {
         if all {self.operations.cancel_for_stop();}else{self.operations.cancel_device("xray");}
         if all {self.scan_stop_requested=true;self.task_stop_cleanup_confirmed=false;}
         self.preflight=false;if all {self.homed=false;self.reference_verified_this_process=false;self.phase=Phase::Stopping;}
-        // Admit all three safety actions before awaiting any cleanup.
+        // Submit the two priority hardware requests before doing camera I/O.
         let xray_receive=self.xray.as_ref().map(|x|x.request_off());
-        let nano_receive=if all {self.nano.as_ref().map(|nano|{let nano=nano.clone();let(tx,rx)=mpsc::channel();std::thread::spawn(move||{let result=nano.stop();let _=tx.send(result.map_err(|e|e.to_string()));});rx})}else{None};
+        let nano_receive=if all {self.nano.as_ref().map(|nano|{
+            let request=nano.request_stop();
+            let(tx,rx)=mpsc::channel();
+            std::thread::spawn(move||{
+                let result=request.and_then(NanoAdapter::confirm_stop);
+                let _=tx.send(result.map_err(|e|e.to_string()));
+            });
+            rx
+        })}else{None};
         let warning_nano=self.nano.as_ref().cloned();
         let camera=if all {self.camera.as_ref().cloned()}else{None};
-        // End Live View while the camera session is still valid. Hardware shows
-        // the end-Live-View transaction never completes once the session has been
-        // invalidated by `request_cancel()`, while the ordinary Live View stop —
-        // issued before any cancellation — confirms OFF in ~0.6 s on the same
-        // device. Cancelling first is exactly what made Stop during Live View end
-        // in `cleanup_unconfirmed`. Bounded so a wedged worker cannot delay the
-        // safety Stop; any failure still leaves the fail-closed cleanup verdict.
-        if let Some(camera)=camera.as_ref(){
-            let health=camera.health();
-            // No `busy` gate: a Stop that arrives while the worker is finishing
-            // another operation is exactly the case that must still end Live View
-            // on a valid session — skipping it here would fall back to the order
-            // hardware proved fails (cancel first => end-LV never completes). The
-            // call is bounded, so a busy worker can delay the safety Stop by at
-            // most the budget below and the fail-closed cleanup path is unchanged.
-            if health.connected && health.live_view.active {
-                let _=camera.stop_live_view_with_timeout(Duration::from_secs(5));
-            }
-        }
-        if let Some(camera)=camera.as_ref(){
-            if disconnect || self.shutting_down || self.maintenance_lock {camera.request_cancel();}
-            else {camera.request_stop();}
-        }
+        let camera_stop_lock=camera.as_ref().map(|_|self.camera_stop_operation.as_ref()
+            .map_or_else(||Arc::new(std::sync::Mutex::new(())),|(_,lock)|lock.clone()));
+        let worker_camera_stop_lock=camera_stop_lock.clone();
+        let close_camera=disconnect || self.shutting_down || self.maintenance_lock;
         if let Some(scan)=self.real_scan.as_ref(){scan.cancel_only();}
         let mut xray=self.xray.as_ref().cloned();
-        self.enqueue_device("safety","stop",move |_|{
+        self.enqueue_device("safety","stop",move |cancel|{
+            if let Some((camera,lock))=camera.as_ref().zip(worker_camera_stop_lock.as_ref()) {
+                // Keep End Live View and cancellation together across repeated
+                // Stop requests. An older worker that starts late must not
+                // invalidate the generation already cleaned by a newer Stop.
+                let _guard=lock.lock().unwrap_or_else(|error|error.into_inner());
+                if !cancel.load(Ordering::SeqCst) {
+                    let health=camera.health();
+                    if health.connected && health.live_view.active {
+                        let _=camera.stop_live_view_with_timeout(Duration::from_secs(5));
+                    }
+                    if close_camera {camera.request_cancel();}
+                    else {camera.request_stop();}
+                }
+            }
             let deadline=Instant::now()+Duration::from_secs(6);
             let mut errors=vec![];
             let off_confirmed=if let Some(rx)=xray_receive {match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())){Ok(Ok(health))=>health.beam_off_confirmed,Ok(Err(error))=>{errors.push(format!("OFF unconfirmed: {error}"));false},Err(_)=>{errors.push("OFF unconfirmed: worker timeout".into());false}}}else{false};
             if let Some(rx)=nano_receive{match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())){Ok(Ok(()))=>{},Ok(Err(error))=>errors.push(error),Err(_)=>errors.push("Nano cleanup unconfirmed".into())}}
             // OFF and STOP were already admitted independently. The warning
             // command must follow STOP readback, including warning ON for UNKNOWN.
-            if let Some(nano)=warning_nano{if let Err(error)=nano.set_xray_warning(!off_confirmed){errors.push(format!("Nano warning state unconfirmed: {error}"));}}
+            if let Some(nano)=warning_nano.filter(|_|!cancel.load(Ordering::SeqCst)){
+                if let Err(error)=nano.set_xray_warning_cancelled(!off_confirmed,cancel.clone()){
+                    errors.push(format!("Nano warning state unconfirmed: {error}"));
+                }
+            }
             if let Some(camera)=camera.as_ref(){while !camera.health().cleanup_confirmed && Instant::now()<deadline{std::thread::sleep(Duration::from_millis(20));}if !camera.health().cleanup_confirmed{errors.push("Camera cleanup unconfirmed; session isolated".into());}}
-            if disconnect && errors.is_empty(){if let Some(xray)=xray.as_mut(){xray.disconnect().map_err(|e|format!("OFF unconfirmed: {e}"))?;}}
+            if disconnect && errors.is_empty() && !cancel.load(Ordering::SeqCst){if let Some(xray)=xray.as_mut(){xray.disconnect().map_err(|e|format!("OFF unconfirmed: {e}"))?;}}
             // Failure evidence travels in the result envelope so cancellation
             // can preserve it without executing an old Engine mutation.
             if !errors.is_empty(){return Err(errors.join("; "));}
@@ -1180,7 +1210,11 @@ impl Engine {
                 if all && !engine.task_exit_pending && !engine.maintenance_lock {engine.manual_lock=None;}
                 engine.last_error=None;Ok(())
             }))
-        })
+        })?;
+        if let Some(lock)=camera_stop_lock {
+            self.camera_stop_operation=self.operations.last_id.clone().map(|id|(id,lock));
+        }
+        Ok(())
     }
 
     /// Join the two independently completing paths: device Stop and scan-worker
@@ -1533,6 +1567,55 @@ mod tests{
         }
     }
     #[test]
+    fn manual_beam_on_requests_nano_warning() {
+        let mut engine=Engine::new(false);
+        let (nano,events)=crate::devices::turntable::test_delayed_stop_nano();
+        engine.nano=Some(nano);
+        let (xray,probe)=crate::devices::xray::test_worker(20.0,100.0);
+        engine.xray=Some(xray);
+        engine.set_kv_confirmed=true;
+        engine.set_ua_confirmed=true;
+        engine.device_command("xray_toggle",json!({})).unwrap().unwrap();
+        pump(&mut engine);
+        assert_eq!(engine.operations.history.last().unwrap().status,"completed");
+        assert!(probe.output_enabled());
+        assert!(events.lock().unwrap().iter().any(|line|line.starts_with("TX XRAY_WARNING ")&&line.ends_with(" ON")));
+        engine.device_command("stop",json!({})).unwrap().unwrap();
+        pump(&mut engine);
+        assert!(!probe.output_enabled());
+    }
+
+    #[test]
+    fn turntable_disconnect_clears_warning_only_with_confirmed_xray_off() {
+        for state in ["OFF","ON","UNKNOWN"] {
+            let mut engine=Engine::new(false);
+            if state!="UNKNOWN" {
+                let (mut xray,_)=crate::devices::xray::test_worker(20.0,100.0);
+                if state=="ON" {
+                    xray.beam_on_shared(Arc::new(AtomicBool::new(false)),Instant::now()+Duration::from_secs(10)).unwrap();
+                }
+                engine.xray=Some(xray);
+            }
+            let (nano,events)=crate::devices::turntable::test_delayed_stop_nano();
+            nano.set_xray_warning(true).unwrap();
+            events.lock().unwrap().clear();
+            engine.nano=Some(nano);
+            engine.connected=true;
+            engine.device_command("turntable_disconnect",json!({})).unwrap().unwrap();
+            pump(&mut engine);
+            assert_eq!(engine.operations.history.last().unwrap().status,"completed","{state}");
+            assert!(engine.nano.is_none());
+            // The adapter has been dropped, so this also checks its teardown.
+            let clears=events.lock().unwrap().iter()
+                .filter(|line|line.starts_with("TX XRAY_WARNING ")&&line.ends_with(" OFF")).count();
+            assert_eq!(clears,usize::from(state=="OFF"),"{state}");
+            let retained=engine.logs.iter().any(|log|log["message"]
+                ==format!("Nano warning retained on disconnect: X-ray output is {state}"));
+            assert_eq!(retained,state!="OFF","{state}");
+        }
+    }
+
+    #[test]
     fn recovery_device_entry_points_preserve_maintenance_and_cleanup_locks(){
         let root=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.cache/tests/ct-engine").join(format!("{}-recovery-admission",chrono::Utc::now().timestamp_nanos_opt().unwrap()));
         let mut engine=Engine::new_with_storage(false,root.join("engine-data"));
@@ -1642,18 +1725,34 @@ mod tests{
         engine.device_command("camera_live_view_start",json!({})).unwrap().unwrap();pump(&mut engine);
         assert!(camera.health().live_view.active,"Live View must be running before the stop");
         probe.reset_live_view_stop_tracking();
-        engine.device_command("stop",json!({})).unwrap().unwrap();
-        // Discriminating assertion: the pre-stop runs synchronously inside the stop
-        // command, so Live View is already ended *before* the queued safety job is
-        // pumped. In the old order nothing stops Live View until that job runs, so
-        // this would be 0 and the following assertion would fail.
-        assert_eq!(probe.live_view_stop_count(),1,"the stop must end Live View synchronously, before the safety job runs");
-        assert!(!camera.health().live_view.active,"Live View must already be ended by the stop command itself");
+        let (entered,waiting)=mpsc::channel();
+        probe.stall_operation(0x9202,Duration::from_secs(1),entered);
+        let started=Instant::now();
+        let ack=engine.handle(crate::Request{
+            engine_session_id:Some(engine.engine_session_id.clone()),
+            protocol_version:crate::PROTOCOL_VERSION,
+            request_id:"live-view-stop".into(),
+            command:"stop".into(),
+            payload:json!({"type":"stop"}),
+            timestamp:crate::timestamp(),
+            sequence:1,
+            error_code:None,
+        });
+        assert!(ack.error_code.is_none());
+        assert!(started.elapsed()<Duration::from_millis(400),"Stop ACK waited for End Live View");
+        let id=ack.payload["operationId"].as_str().unwrap().to_owned();
+        waiting.recv_timeout(Duration::from_secs(2)).unwrap();
+        engine.tick();
+        assert!(engine.operations.device_active("safety"));
+        let snapshot=engine.snapshot();
+        assert!(snapshot["operations"].as_array().unwrap().iter().any(|op|
+            op["operationId"]==id && op["status"]=="running"));
+        assert!(camera.health().live_view.active);
+        assert_eq!(engine.device_command("camera_read_properties",json!({})).unwrap(),Err("DEVICE_CONTROL_LOCKED"));
         pump(&mut engine);
-        // Ending Live View on the still-valid session is what lets the stop
-        // confirm cleanup; cancelling first made the end-LV transaction hang. The
-        // discriminating assertion is the synchronous one below: in the old order
-        // nothing stops Live View until the queued safety job runs.
+        assert!(engine.snapshot()["operations"].as_array().unwrap().iter().any(|op|
+            op["operationId"]==id && op["status"]=="completed"));
+        assert_eq!(probe.live_view_stop_before_cancel(),Some(0));
         assert_eq!(probe.live_view_stop_count(),1,"the stop must issue exactly one end-Live-View");
         assert!(!camera.health().live_view.active,"the stop must end Live View");
         assert!(camera.health().cleanup_confirmed,"the stop must confirm camera cleanup");
@@ -1665,6 +1764,31 @@ mod tests{
         engine.device_command("camera_read_properties",json!({})).unwrap().unwrap();
         pump(&mut engine);
         assert!(camera.health().connected);
+    }
+    #[test]
+    fn stop_during_live_view_keeps_unconfirmed_cleanup_isolated_and_locked() {
+        let mut engine=Engine::new(false);
+        let (camera,probe)=crate::devices::camera::scripted_camera_with_probe(
+            ScriptedCameraConfig{close_failure:true,..Default::default()});
+        engine.camera=Some(camera.clone());
+        engine.device_command("camera_live_view_start",json!({})).unwrap().unwrap();
+        pump(&mut engine);
+        assert!(camera.health().live_view.active);
+        probe.fail_transport_operation(0x9202);
+        engine.device_command("stop",json!({})).unwrap().unwrap();
+        let id=engine.operations.last_id.clone().unwrap();
+        // A failed End Live View can exhaust its own budget before the separate
+        // six-second camera cleanup wait begins.
+        let deadline=Instant::now()+Duration::from_secs(13);
+        while engine.operations.is_active() && Instant::now()<deadline {
+            engine.tick();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(engine.snapshot()["operations"].as_array().unwrap().iter().any(|op|
+            op["operationId"]==id && op["status"]=="cleanup_unconfirmed"));
+        assert!(camera.health().isolated && !camera.health().cleanup_confirmed);
+        assert!(engine.fault_latched && engine.manual_lock.is_some());
+        assert_eq!(engine.device_command("camera_live_view_start",json!({})).unwrap(),Err("DEVICE_CLEANUP_UNCONFIRMED"));
     }
     #[test]
     fn repeated_camera_connect_is_rejected_without_faulting_or_dropping_the_session(){

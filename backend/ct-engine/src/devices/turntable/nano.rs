@@ -310,20 +310,21 @@ impl Session {
     }
 
     fn stop_emergency(&self) -> Result<(), NanoError> {
+        NanoAdapter::confirm_stop(self.request_stop()?)
+    }
+
+    fn request_stop(&self) -> Result<mpsc::Receiver<Result<(), NanoError>>, NanoError> {
         self.epoch.fetch_add(1,Ordering::SeqCst);
         let (sender, receiver) = mpsc::channel();
         self.emergency_sender
             .send(sender)
             .map_err(|_| NanoError::NotConnected)?;
-        receiver
-            .recv_timeout(STOP_TIMEOUT + Duration::from_millis(500))
-            .map_err(|_| NanoError::Timeout("emergency STOP did not answer".into()))?
+        Ok(receiver)
     }
 }
 
 pub struct NanoAdapter {
-    #[cfg(test)]
-    test_stop_start_delay:Duration,
+    warning_resolved_for_disconnect: AtomicBool,
     session: Option<Session>,
     health: Arc<Mutex<NanoHealth>>,
 }
@@ -338,8 +339,7 @@ impl NanoAdapter {
     pub fn new() -> Self {
         let health = Arc::new(Mutex::new(NanoHealth::default()));
         Self {
-            #[cfg(test)]
-            test_stop_start_delay:Duration::ZERO,
+            warning_resolved_for_disconnect: AtomicBool::new(false),
             session: None,
             health,
         }
@@ -552,9 +552,16 @@ impl NanoAdapter {
     }
 
     pub fn stop(&self) -> Result<(), NanoError> {
-        #[cfg(test)]
-        if !self.test_stop_start_delay.is_zero(){thread::sleep(self.test_stop_start_delay);}
         self.session()?.stop_emergency()
+    }
+
+    pub(crate) fn request_stop(&self) -> Result<mpsc::Receiver<Result<(), NanoError>>, NanoError> {
+        self.session()?.request_stop()
+    }
+
+    pub(crate) fn confirm_stop(receiver: mpsc::Receiver<Result<(), NanoError>>) -> Result<(), NanoError> {
+        receiver.recv_timeout(STOP_TIMEOUT + Duration::from_millis(500))
+            .map_err(|_| NanoError::Timeout("emergency STOP did not answer".into()))?
     }
 
     pub fn set_xray_warning(&self, enabled: bool) -> Result<(), NanoError> {
@@ -564,14 +571,29 @@ impl NanoAdapter {
         )
     }
 
+    pub(crate) fn set_xray_warning_cancelled(&self, enabled: bool, cancel: Arc<AtomicBool>) -> Result<(), NanoError> {
+        self.session()?.call_cancelled(
+            |reply| WorkerCommand::XrayWarning(enabled, reply),
+            COMMAND_TIMEOUT,
+            cancel,
+        )
+    }
+
+    /// The domain has already decided whether the warning can be cleared.
+    pub(crate) fn skip_warning_clear_on_disconnect(&self) {
+        self.warning_resolved_for_disconnect.store(true, Ordering::SeqCst);
+    }
+
     pub fn disconnect(&mut self) {
         let Some(mut session) = self.session.take() else {
             return;
         };
-        let _ = session.call(
-            |reply| WorkerCommand::XrayWarning(false, reply),
-            COMMAND_TIMEOUT,
-        );
+        if !self.warning_resolved_for_disconnect.swap(false, Ordering::SeqCst) {
+            let _ = session.call(
+                |reply| WorkerCommand::XrayWarning(false, reply),
+                COMMAND_TIMEOUT,
+            );
+        }
         session.stop_best_effort();
         let _ = session.sender.send(WorkerCommand::Shutdown);
         if let Some(worker) = session.worker.take() {
@@ -2165,11 +2187,15 @@ pub(crate) mod tests {
     pub(crate) fn test_delayed_stop_nano()->(Arc<NanoAdapter>,Arc<Mutex<Vec<String>>>) {
         struct Recorder {inner:FakeTransport,events:Arc<Mutex<Vec<String>>>}
         impl LineTransport for Recorder{
-            fn write_line(&mut self,line:&str)->io::Result<()>{self.events.lock().unwrap().push(format!("TX {line}"));self.inner.write_line(line)}
+            fn write_line(&mut self,line:&str)->io::Result<()>{
+                self.events.lock().unwrap().push(format!("TX {line}"));
+                if line.starts_with("STOP ") { thread::sleep(Duration::from_millis(40)); }
+                self.inner.write_line(line)
+            }
             fn read_line(&mut self,timeout:Duration)->io::Result<Option<String>>{let line=self.inner.read_line(timeout)?;if let Some(line)=line.as_ref(){self.events.lock().unwrap().push(format!("RX {line}"));}Ok(line)}
         }
         let state=Arc::new(Mutex::new(FakeState{warning_response_delay:Duration::from_millis(120),..Default::default()}));
-        let events=Arc::new(Mutex::new(Vec::new()));let mut adapter=NanoAdapter::new();adapter.test_stop_start_delay=Duration::from_millis(40);
+        let events=Arc::new(Mutex::new(Vec::new()));let mut adapter=NanoAdapter::new();
         adapter.connect_transport_for_test("MEMORY-DELAYED-STOP",Box::new(Recorder{inner:FakeTransport::new(state),events:events.clone()})).unwrap();
         (Arc::new(adapter),events)
     }

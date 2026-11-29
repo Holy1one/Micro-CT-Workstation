@@ -269,6 +269,7 @@ pub struct Engine {
     test_connections: device_controls::TestConnections,
     engine_session_id: String,
     operations: operations::Operations,
+    camera_stop_operation: Option<(String, Arc<std::sync::Mutex<()>>)>,
     request_ids: std::collections::VecDeque<String>,
     bench_mode: bool,
     ever_xray: bool,
@@ -372,6 +373,7 @@ impl Engine {
             test_connections: device_controls::TestConnections::default(),
             engine_session_id: format!("engine-{}-{}", std::process::id(), Utc::now().timestamp_nanos_opt().unwrap_or_default()),
             operations: operations::Operations::default(),
+            camera_stop_operation: None,
             request_ids: std::collections::VecDeque::new(),
             bench_mode: false,
             ever_xray: false,
@@ -3404,16 +3406,23 @@ mod tests {
 
     #[test]
     fn idle_camera_stop_that_cleans_before_next_tick_is_expected_retirement() {
-        use devices::camera::{scripted_camera,ScriptedCameraConfig};
-        let mut engine=Engine::new(false);engine.camera=Some(scripted_camera(ScriptedCameraConfig::default()));
-        engine.cached_camera_health=engine.camera.as_ref().map(|camera|camera.health());
+        use devices::camera::{scripted_camera_with_probe,ScriptedCameraConfig};
+        let mut engine=Engine::new(false);
+        let (camera,probe)=scripted_camera_with_probe(ScriptedCameraConfig::default());
+        engine.cached_camera_health=Some(camera.health());
+        engine.camera=Some(camera.clone());
+        let live_view_readbacks=||probe.requests().iter().filter(|(opcode,params)|
+            *opcode==0x1015 && params.as_slice()==[0xd1a2]).count();
+        let readbacks_before_stop=live_view_readbacks();
         assert!(engine.device_command("stop",json!({})).unwrap().is_ok());
         let stop_id=engine.operations.last_id.clone().expect("matching Stop receipt");
         let deadline=Instant::now()+Duration::from_secs(8);
-        // Establish the scenario without an Engine tick: the camera owner has
-        // retired first. A fixed sleep cannot guarantee this under test load.
-        while !engine.camera.as_ref().unwrap().health().cleanup_confirmed&&Instant::now()<deadline{thread::sleep(Duration::from_millis(5));}
-        assert!(engine.camera.as_ref().unwrap().health().cleanup_confirmed,"camera cleanup must precede the first Engine tick");
+        // The ACK may precede camera cancellation. Wait for the fresh idle
+        // Stop readback so the initial healthy snapshot cannot satisfy this test.
+        while (live_view_readbacks()==readbacks_before_stop || !camera.health().cleanup_confirmed)
+            && Instant::now()<deadline {thread::sleep(Duration::from_millis(5));}
+        assert!(live_view_readbacks()>readbacks_before_stop && camera.health().cleanup_confirmed,
+            "camera cleanup must precede the first Engine tick");
         engine.tick();assert!(!engine.fault_latched,"confirmed retirement must not look like unexpected device loss");
         // Cleanup may precede the safety worker's result enqueue. Wait for this
         // admitted Stop receipt, keeping the production six-second budget intact.
