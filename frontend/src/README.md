@@ -8,7 +8,7 @@
 
 - `main.tsx`: mounts React and imports the global stylesheet.
 - `App.tsx`: composes the workstation panels, menus, controls, dialogs, logs, and image area.
-- `SceneActionIsland.tsx`: presents scene feedback and shortcuts to existing workstation controls and views.
+- `SceneActionIsland.tsx`: presents scene feedback and the existing Home, Start/Pause/Resume, Restore and Stop actions.
 - `CameraPanel.tsx` / `TurntablePanel.tsx`: permanent independent device connections
   and controls on the full-height left column. `camera-draft.ts` shares one
   session-associated parameter draft with `CameraSettingsDialog.tsx`; only explicit

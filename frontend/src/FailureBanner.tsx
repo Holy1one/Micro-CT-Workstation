@@ -3,7 +3,7 @@ import { localize } from "./i18n";
  *
  *  It is portalled to <body> because the design canvas carries a CSS `zoom`, which
  *  would scale a `position: fixed` child. The layer itself never captures pointer
- *  events, so the safety Stop dock stays clickable underneath.
+ *  events, so the scene island's Stop stays clickable underneath.
  *
  *  Closing this card hides a notice. It never confirms cleanup and never clears an
  *  engine lock, fault latch or unfinished-task lock. */
@@ -17,7 +17,7 @@ export function FailureBanner({ report, onDismiss, onTroubleshooting, onDiagnost
   onDismiss: (key: string) => void;
   onTroubleshooting: (group: string) => void;
   onDiagnostics: () => void;
-  /** Client-px clearance below the control-dock lane. The layer lives outside the design
+  /** Client-px clearance below the scene island. The layer lives outside the design
    *  canvas, so its position cannot be expressed in canvas units; the caller supplies the
    *  lane height already scaled by the canvas zoom. */
   topOffset?: number;

@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { localize } from "./i18n";
 import { LineIcon, type LineIconName } from "./icons";
+import { englishDisplayText } from "./engine/native-labels";
 
 interface SceneAction {
+  id: "home" | "play" | "restore" | "stop";
   label: string;
   icon: LineIconName;
+  hint: string;
   run: () => void;
-  disabledReason?: string;
+  disabledReason?: string | null;
 }
 
 export function SceneActionIsland({ state, summary, detail, tone, actions }: {
@@ -61,7 +64,17 @@ export function SceneActionIsland({ state, summary, detail, tone, actions }: {
   }
 
   return (
-    <div ref={island} className="scene-island" data-open={open} style={{ "--islandRows": actions.length } as CSSProperties}>
+    <div
+      ref={island}
+      className="scene-island"
+      data-open={open}
+      style={{ "--islandRows": actions.length } as CSSProperties}
+      onBlur={event => {
+        if (!open || event.currentTarget.contains(event.relatedTarget)) return;
+        if (event.relatedTarget) setOpen(false);
+        else close();
+      }}
+    >
       <button
         ref={toggle}
         type="button"
@@ -78,23 +91,25 @@ export function SceneActionIsland({ state, summary, detail, tone, actions }: {
       </button>
       <div className="scene-island__content" inert={!open}>
         <div className="scene-island__status" role="status" title={localize(detail)}>
-          <div>{localize("Feedback state")} <strong className={tone}>{localize(state)}</strong></div>
-          <div className="scene-island__summary">{localize(summary)}</div>
+          <strong className={tone}>{localize(state)}</strong>
+          {summary && <><span aria-hidden="true">·</span><span className="scene-island__summary">{localize(summary)}</span></>}
         </div>
         <div ref={menu} id={menuId} role="menu" aria-label={localize("Scene actions")} onKeyDown={moveFocus}>
-          {actions.map(({ label, icon, run, disabledReason }, index) => {
+          {actions.map(({ id, label, icon, hint, run, disabledReason }, index) => {
             const reasonId = `${menuId}-reason-${index}`;
+            const reason = disabledReason && localize(englishDisplayText(disabledReason));
             return (
               <button
-                key={label}
+                key={id}
                 type="button"
                 role="menuitem"
                 className="scene-island__row"
+                data-action={id}
                 style={{ "--islandRow": index } as CSSProperties}
                 aria-disabled={disabledReason ? true : undefined}
                 aria-label={localize(label)}
                 aria-describedby={disabledReason ? reasonId : undefined}
-                title={disabledReason ? localize(disabledReason) : undefined}
+                title={reason || localize(englishDisplayText(hint))}
                 onClick={() => {
                   if (disabledReason) return;
                   close();
@@ -104,7 +119,7 @@ export function SceneActionIsland({ state, summary, detail, tone, actions }: {
                 <LineIcon name={icon} size={20} />
                 <span className="scene-island__item-text">
                   <span>{localize(label)}</span>
-                  {disabledReason && <span id={reasonId} className="scene-island__reason">{localize(disabledReason)}</span>}
+                  {reason && <span id={reasonId} className="scene-island__reason">{reason}</span>}
                 </span>
               </button>
             );

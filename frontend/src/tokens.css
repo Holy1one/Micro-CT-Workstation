@@ -105,15 +105,8 @@
   /* 顶栏：半透薄纱，直接让画布渐变透上来（不做毛玻璃）；磨砂玻璃只留给灵动岛与浮层 */
   --menuBarBg:             rgba(248, 249, 251, 0.65);
   --shadowFloat:           0 20px 60px -12px rgba(25, 36, 48, 0.25), 0 4px 16px rgba(25, 36, 48, 0.08);
-  --shadowIsland:          0 8px 24px -6px rgba(25, 36, 48, 0.2), 0 2px 5px rgba(25, 36, 48, 0.06);
-  --islandBg:              rgba(252, 253, 255, 0.72);
   --islandBorder:          rgba(255, 255, 255, 0.72);
-  --islandHighlight:       rgba(255, 255, 255, 0.88);
-  --islandKeyBg:           color-mix(in srgb, var(--neutralSoft) 84%, transparent);
   --islandKeyHover:        color-mix(in srgb, var(--accentSoft) 88%, var(--neutralSoft));
-  --islandText:            var(--textPrimary);
-  --islandTextMuted:       var(--textSecondary);
-  --islandTrack:           color-mix(in srgb, var(--textMuted) 42%, transparent);
   --islandMorph:           320ms;
   --islandStagger:         36ms;
   --islandFade:            160ms;
@@ -128,6 +121,7 @@
   --islandGlassFallback:   var(--panelHeader);
   --islandShadow:          var(--shadowFloat);
   --islandSize:            56px;
+  --islandCircle:          50%;
   --islandExpandedWidth:   300px;
 
   /* ---- 语义色（颜色即语义，不要换色表达同一动作） ---- */
@@ -168,13 +162,6 @@
   --rayPaused:   0.06;       /* 射线层透明度：暂停（基本无束） */
   --rayFault:    0;          /* 射线层透明度：故障（强制归零） */
 
-  /* ---- 磨砂玻璃控制坞 ---- */
-  --dockBg:        rgba(255, 255, 255, 0.34);
-  --dockBorder:    rgba(255, 255, 255, 0.60);
-  --dockShadow:    rgba(16, 16, 23, 0.10);
-  --dockKeyBg:     rgba(255, 255, 255, 0.60);  /* 键帽底 */
-  --dockKeyBgHover:rgba(255, 255, 255, 0.76);
-  --dockLabelBg:   rgba(255, 255, 255, 0.94);  /* hover 展开的文字标签底 */
 
   /* ---- 底部控制台（日志） ---- */
   --consoleBg:     #FFFFFF;
@@ -193,8 +180,6 @@
   --radiusCard:    20px;
   --radiusCardCompact: 16px;
   --radiusPanel:   16px;
-  --radiusDock:    28px;
-  --radiusKey:     12px;
   --radiusChip:    8px;
   --radiusGroup:   10px;
   --radiusControl: 9px;
@@ -321,15 +306,8 @@
   /* 顶栏：半透薄纱，直接让画布渐变透上来（不做毛玻璃）；磨砂玻璃只留给灵动岛与浮层 */
   --menuBarBg:             rgba(29, 34, 42, 0.72);
   --shadowFloat:           0 20px 60px -12px rgba(0, 0, 0, 0.55), 0 4px 16px rgba(0, 0, 0, 0.22);
-  --shadowIsland:          0 8px 24px rgba(0, 0, 0, 0.30);
-  --islandBg:              rgba(38, 45, 56, 0.72);
   --islandBorder:          rgba(159, 182, 200, 0.26);
-  --islandHighlight:       rgba(255, 255, 255, 0.14);
-  --islandKeyBg:           rgba(255, 255, 255, 0.08);
   --islandKeyHover:        color-mix(in srgb, var(--accentSoft) 90%, var(--panelHeader));
-  --islandText:            var(--textPrimary);
-  --islandTextMuted:       var(--textSecondary);
-  --islandTrack:           color-mix(in srgb, var(--textSecondary) 42%, transparent);
   --islandMorph:           320ms;
   --islandStagger:         36ms;
   --islandFade:            160ms;
@@ -372,14 +350,6 @@
   --rayPaused:   0.07;
   --rayFault:    0;
 
-  /* 深底玻璃：低透明度白 + 白色描边（与画布 Control Dock · Frosted 一致） */
-  --dockBg:        rgba(255, 255, 255, 0.07);
-  --dockBorder:    rgba(255, 255, 255, 0.16);
-  --dockShadow:    rgba(0, 0, 0, 0.30);
-  --dockKeyBg:     rgba(255, 255, 255, 0.08);
-  --dockKeyBgHover:rgba(255, 255, 255, 0.15);
-  --dockLabelBg:   rgba(30, 37, 48, 0.94);
-  --dockHighlight: rgba(255, 255, 255, 0.25);
 
   --consoleBg:        #20252C;
   --consoleTabBg:     transparent;
@@ -417,7 +387,6 @@
     --functionalGlassBg: var(--panel);
     --panelGlass: var(--panel);
     --panelHeaderGlass: var(--panelHeader);
-    --islandBg: var(--panel);
     --glassBg: var(--panel);
   }
 }
@@ -428,9 +397,7 @@
     --panelGlass: var(--panel);
     --panelHeaderGlass: var(--panelHeader);
     --consoleGlass: var(--panel);
-    --islandBg: var(--panel);
     --islandBorder: var(--lineStrong);
-    --dockBg: var(--panel);
     --glassBg: var(--panel);
     --menuBarBg: var(--chassis);
     --panelBlur: none;
@@ -510,52 +477,6 @@
 [data-state="scanning"] .scene-ray { animation: rayBreath 2.4s ease-in-out infinite; }
 @keyframes rayBreath { 0%,100% { filter: brightness(1); }
                        50%     { filter: brightness(1.18); } }
-
-/* ============================================================
-   磨砂玻璃控制坞（按钮说明要求：底座采用苹果的磨砂玻璃效果）
-   · 4 颗圆角操作键，图标与文字常驻
-   · hover / focus 保持位置与标签稳定
-   · 玻璃配方跟随主题，两套值都在主题令牌里
-   ============================================================ */
-.control-dock {
-  display: inline-flex; gap: 8px; padding: 10px;
-  background: var(--dockBg);
-  -webkit-backdrop-filter: var(--floatingBlur);
-  backdrop-filter: var(--floatingBlur);
-  border: 1px solid var(--dockBorder);
-  border-radius: var(--radiusDock);
-  box-shadow: 0 6px 20px var(--dockShadow), inset 0 1px 1px var(--dockHighlight, rgba(255,255,255,.85));
-  transition: background-color var(--durBase) var(--easeOut), border-color var(--durBase) var(--easeOut), box-shadow var(--durBase) var(--easeOut);
-}
-.dock-key { position: relative; width: 70px; height: 58px; border-radius: var(--radiusKey);
-  display: inline-flex; flex-direction: column; gap: 5px; align-items: center; justify-content: center;
-  background: var(--dockKeyBg); border: 0; cursor: pointer;
-  transition: background var(--durFast) var(--easeOut), transform var(--durFast) var(--easeSpring), opacity var(--durFast) var(--easeOut); }
-.control-dock:hover .dock-key { background: var(--dockKeyBgHover); }
-.dock-key:active { transform: scale(0.94); }
-.dock-key[disabled], .dock-key[aria-disabled="true"] { opacity: 0.55; cursor: not-allowed; }
-
-/* Persistent action labels remain legible without hover. */
-.dock-key__label { font-size: var(--fontSizeHint); font-weight: var(--fontWeightStrong); color: var(--textPrimary); white-space: nowrap; pointer-events: none; }
-
-/* 操作键语义色：线性图标用 currentColor 继承，四键一色一义。
-   开始（绿）→ 暂停（黄）→ 继续（浅蓝）随 [data-state] 切换。
-   键帽的语义浅底在 styles.css 的灵动岛键规则之后声明（级联要求）。 */
-.dock-key--home    { color: var(--btnHome); }
-.dock-key--play    { color: var(--ok); }
-.dock-key--restore { color: var(--violet); }
-.dock-key--stop    { color: var(--danger); }
-[data-state="scanning"] .dock-key--play  { color: var(--warn); }
-[data-state="paused"]   .dock-key--play  { color: var(--btnResume); }
-[data-state="fault"]    .dock-key--play  { opacity: 0.45; pointer-events: none; }
-/* 扫描中：回零与读取置灰 */
-[data-state="scanning"] .dock-key--home,
-[data-state="scanning"] .dock-key--restore { opacity: 0.35; pointer-events: none; }
-[data-state="paused"]   .dock-key--restore { opacity: 0.45; pointer-events: none; }
-[data-state="fault"]    .dock-key--home { opacity: 0.35; pointer-events: none; }
-[data-state="fault"]    .dock-key--restore { opacity: 1; }
-/* 置灰的键不再显示语义色，只保留 muted 线性稿 */
-.dock-key:disabled { color: var(--textMuted); }
 
 /* ============================================================
    射线 / 时间开关（按钮说明「射线开启关闭切换效果」「按时间开关」）

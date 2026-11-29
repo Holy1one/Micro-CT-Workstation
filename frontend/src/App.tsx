@@ -7,7 +7,7 @@ import { localize } from "./i18n";
  */
 
 import { deviceConnectionLabel, englishDisplayText, unicodeDisplayText } from "./engine/native-labels";
-import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -74,11 +74,8 @@ type Theme = "light" | "dark";
 type BottomTab = "aggregate" | "xray" | "nano" | "camera" | "images" | "reconstruction";
 type CenterView = WorkstationMediaMode;
 
-/** The control dock is anchored 18px below the top of the live scene and expands to an
- *  82px key row, so its lane ends at roughly 200 design px. The failure surface starts
- *  below that lane, which keeps the safety Stop reachable while the notice is open; the
- *  layer is portalled outside the canvas, so App scales the lane by the canvas zoom. */
-const FAILURE_TOP_LANE_DESIGN_PX = 208;
+// Keep the portalled failure card below the open scene action island, including Stop.
+const FAILURE_TOP_LANE_DESIGN_PX = 344;
 
 const THEME_KEY = "micro-ct-workstation.theme";
 
@@ -341,40 +338,6 @@ function MenuBar({
         </button>
       </div>
     </header>
-  );
-}
-
-/* ------------------------------------------------------------------ */
-/* Left column                                                         */
-/* ------------------------------------------------------------------ */
-
-function DockKey({
-  variant,
-  icon,
-  label,
-  title,
-  disabled,
-  onClick,
-}: {
-  variant: string;
-  icon: LineIconName;
-  label: string;
-  title: string;
-  disabled: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      className={`dock-key dock-key--${variant}`}
-      aria-label={localize(label)}
-      title={localize(englishDisplayText(title))}
-      disabled={disabled}
-      onClick={onClick}
-    >
-      <LineIcon name={icon} size={28} className="dock-icon" />
-      <span className="dock-key__label">{localize(label)}</span>
-    </button>
   );
 }
 
@@ -1112,277 +1075,6 @@ function sameTaskDirectory(candidate: string, savePath: string, taskId: string):
     && chosen === normalize(`${savePath}/${taskId}`);
 }
 
-/** Ring progress read-out. Unknown progress is never drawn as 0%. */
-function RingReadout({
-  percent,
-  tone,
-  label,
-  known,
-}: {
-  percent: number;
-  tone: ConsoleStateTone;
-  label: string;
-  known: boolean;
-}) {
-  const radius = 13;
-  const circumference = 2 * Math.PI * radius;
-  const offset = known ? circumference * (1 - percent / 100) : 0;
-  return (
-    <span className={`dock-ring dock-ring--${known ? "known" : "unknown"} ${feedbackToneClass(tone)}`}>
-      <svg className="dock-ring__svg" viewBox="0 0 36 36" aria-hidden="true" focusable="false">
-        <circle className="dock-ring__track" cx="18" cy="18" r={radius} fill="none" strokeWidth="3" />
-        <circle
-          className="dock-ring__value"
-          cx="18"
-          cy="18"
-          r={radius}
-          fill="none"
-          strokeWidth="3"
-          strokeLinecap="round"
-          strokeDasharray={circumference}
-          strokeDashoffset={offset}
-          transform="rotate(-90 18 18)"
-        />
-      </svg>
-      <span className="dock-ring__text">{localize(known ? `${percent}` : label)}</span>
-    </span>
-  );
-}
-
-/**
- * Dynamic-Island control dock.
- *
- * Collapsed it is a small frosted capsule with a ring progress indicator and a
- * readable numeric read-out. It expands into the four frosted keys through
- * hover, keyboard focus, an explicit click and touch. `aria-expanded` is bound
- * to the shipped state; the toggle keeps its footprint while expanding, so a
- * mis-tap between the two states is not possible; and only the committed
- * snapshot progress reaches the ring.
- */
-function ControlDock({
-  snapshot,
-  ws,
-  dispatch,
-  stale = false,
-  setupInvalid = false,
-  toggleRef,
-}: {
-  snapshot: EngineSnapshot;
-  ws: WorkstationView;
-  dispatch: (c: EngineCommand) => void;
-  stale?: boolean;
-  setupInvalid?: boolean;
-  toggleRef?: Ref<() => void>;
-}) {
-  const [hoverOpen, setHoverOpen] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
-  const [focusInside, setFocusInside] = useState(false);
-  const [approaching, setApproaching] = useState(false);
-  const [reducedMotion, setReducedMotion] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
-  // An explicit click pins the dock open and wins over hover, so hovering a
-  // collapsed capsule can never leave the pointer sitting on a key it did not
-  // aim at, and an explicit click can always close the dock again.
-  const [clickOpen, setClickOpen] = useState(false);
-  // A touch tap has no hover: pointerdown expands the capsule and the click that
-  // the same tap generates must not immediately fold it away again.
-  const touchHandled = useRef(false);
-  const expandTimer = useRef<number | null>(null);
-  const feedback = deriveConsoleFeedback(snapshot, ws, stale, hasDeviceSessionEverEstablished());
-  const dock = ws.dock;
-
-  const expanded = hoverOpen || focusInside || clickOpen;
-  const percent = progressPercent(snapshot, ws, stale);
-  const percentKnown = percent !== null;
-  const progressReadout = percentKnown ? `${percent}% · ${ws.progress.captured}/${ws.progress.total}` : "UNKNOWN";
-
-  const clearExpandTimer = useCallback((): void => {
-    if (expandTimer.current !== null) {
-      window.clearTimeout(expandTimer.current);
-      expandTimer.current = null;
-    }
-  }, []);
-
-  useEffect(() => clearExpandTimer, [clearExpandTimer]);
-
-  useEffect(() => {
-    const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
-  const syncReducedMotion = (event: MediaQueryListEvent): void => {
-      setReducedMotion(event.matches);
-      setHoverOpen(event.matches);
-      if (event.matches) {
-        clearExpandTimer();
-        setApproaching(false);
-        setHoverOpen(true);
-      }
-    };
-    if (preference.matches) setHoverOpen(true);
-    preference.addEventListener("change", syncReducedMotion);
-    return () => preference.removeEventListener("change", syncReducedMotion);
-  }, [clearExpandTimer]);
-
-  const openForHover = useCallback((): void => {
-    clearExpandTimer();
-    if (reducedMotion) {
-      setApproaching(false);
-      setHoverOpen(true);
-      return;
-    }
-    setApproaching(true);
-  }, [clearExpandTimer, reducedMotion]);
-
-  // Keep the hover highlight stable as the pointer crosses the capsule.
-  const scheduleHoverClose = useCallback((): void => {
-    clearExpandTimer();
-    expandTimer.current = window.setTimeout(() => {
-      expandTimer.current = null;
-      setApproaching(false);
-    }, 260);
-  }, [clearExpandTimer]);
-
-  const collapse = useCallback((): void => {
-    clearExpandTimer();
-    setApproaching(false);
-    setHoverOpen(false);
-    setFocusInside(false);
-    setClickOpen(false);
-  }, [clearExpandTimer]);
-
-  // A click on the capsule first pins the panel open; only a later capsule click
-  // collapses it, so the pointer never lands on a newly revealed action key.
-  const toggleOpen = useCallback((): void => {
-    clearExpandTimer();
-    setApproaching(false);
-    if (touchHandled.current) {
-      // The tap already expanded the dock on pointerdown.
-      touchHandled.current = false;
-      return;
-    }
-    if (clickOpen) {
-      collapse();
-      return;
-    }
-    setClickOpen(true);
-  }, [clickOpen, collapse, clearExpandTimer]);
-  useImperativeHandle(toggleRef, () => toggleOpen, [toggleOpen]);
-
-  // Escape collapses the dock from anywhere, not only while one of its own keys
-  // holds focus: the dock can also be expanded by hover, and requiring focus
-  // would leave the pointer as the only way back to the collapsed state.
-  useEffect(() => {
-    if (!expanded) return;
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") collapse();
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [collapse, expanded]);
-
-  const play =
-    dock.playMode === "pause"
-      ? { icon: "pause" as LineIconName, label: "Pause", command: { type: "pause" } as EngineCommand }
-      : dock.playMode === "resume"
-        ? { icon: "play" as LineIconName, label: "Resume", command: { type: "resume" } as EngineCommand }
-        : { icon: "play" as LineIconName, label: "Start", command: { type: "start_scan" } as EngineCommand };
-
-  // Availability comes from the engine's own `ws.dock` flags, plus the stale
-  // (control-service-lost) override. On top of that, a locally invalid setup
-  // draft must not be able to drive an operation that consumes scan parameters,
-  // which is the same rule the engineering menu applies. Stop is deliberately
-  // exempt: ending a scan must never depend on parameter-validity checks.
-  const keysDisabled = stale;
-  const setupBlocked = keysDisabled || setupInvalid;
-  // A running camera-card import owns the camera, so this dock must not offer a
-  // scan start. Home and Restore stay independent of the card transfer.
-  const cardImportReason = cardImportLockReason(snapshot.cardAcquisition);
-  const playBlocked = setupBlocked || cardImportReason !== null;
-  const announcement = englishDisplayText(`${feedback.state}. ${feedback.detail} Progress ${progressReadout}.`);
-
-  return (
-    <div
-      className={`control-dock ${expanded ? "is-expanded" : "is-collapsed"} ${approaching ? "is-approaching" : ""} ${reducedMotion ? "is-reduced-motion" : ""} dock-state--${feedback.state.toLowerCase()}`}
-      aria-label={localize("Scan controls")}
-      aria-expanded={expanded}
-      onMouseEnter={openForHover}
-      onMouseLeave={scheduleHoverClose}
-      onFocusCapture={() => {
-        clearExpandTimer();
-        setApproaching(false);
-        setFocusInside(true);
-      }}
-      onBlurCapture={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocusInside(false);
-      }}
-      // Touch has no hover: a tap on the collapsed capsule expands it, and the
-      // four keys are only reachable once the capsule has visibly expanded.
-      onPointerDown={(event) => {
-        if (event.pointerType !== "touch" || !(event.target as HTMLElement).closest(".dock-capsule")) return;
-        clearExpandTimer();
-        setApproaching(false);
-        setHoverOpen(true);
-        setClickOpen(true);
-        touchHandled.current = true;
-      }}
-    >
-      <div className="dock-key-row" id="control-dock-keys">
-        <button
-          type="button"
-          className="dock-capsule"
-          aria-expanded={expanded}
-          aria-controls="control-dock-keys"
-          aria-label={
-            localize(expanded
-              ? `Collapse scan controls. ${feedback.state}. Progress ${progressReadout}.`
-              : `Expand scan controls. ${feedback.state}. Progress ${progressReadout}.`)
-          }
-          title={localize(englishDisplayText(`${feedback.state} · ${feedback.detail}`))}
-          onClick={toggleOpen}
-        >
-          <span className="dock-capsule__lead">
-            <RingReadout percent={percent ?? 0} tone={feedback.tone} label="–" known={percentKnown} />
-            <span className="dock-capsule__text">
-              <span className="dock-capsule__label">{localize("Scan controls")}</span>
-              <span className="dock-capsule__progress">{localize(progressReadout)}</span>
-            </span>
-          </span>
-          <span className="dock-capsule__chevron" aria-hidden="true" />
-        </button>
-        <DockKey
-          variant="home"
-          icon="crosshair"
-          label="Home"
-          title={localize(setupInvalid ? "Complete valid scan parameters first" : dock.homeReason || "Home turntable")}
-          disabled={setupBlocked || !dock.home}
-          onClick={() => void dispatch({ type: "home" })}
-        />
-        <DockKey
-          variant="play"
-          icon={play.icon}
-          label={play.label}
-          title={localize(cardImportReason || (setupInvalid ? "Complete valid scan parameters first" : dock.playReason || play.label))}
-          disabled={playBlocked || !dock.play}
-          onClick={() => void dispatch(play.command)}
-        />
-        <DockKey
-          variant="restore"
-          icon="history"
-          label="Restore"
-          title={localize(setupInvalid ? "Complete valid scan parameters first" : dock.restoreReason || "After Preflight and a valid Nano reference, verify saved frames; Start continues at the next view")}
-          disabled={setupBlocked || !dock.restore}
-          onClick={() => void dispatch({ type: "restore_previous" })}
-        />
-        <DockKey
-          variant="stop"
-          icon="stop"
-          label="Stop"
-          title={localize("End this task · stop devices, confirm cleanup and retain every file. Use Pause to continue this scan later.")}
-          disabled={false}
-          onClick={() => void dispatch({ type: "stop" })}
-        />
-      </div>
-      <span className="sr-only" role="status" aria-live="polite">{localize(announcement)}</span>
-    </div>
-  );
-}
-
 /**
  * Read-only current state and queue summary, with other states in a disclosure.
  * The current state remains visible as text independently of colour.
@@ -1422,12 +1114,22 @@ function StateFeedback({ feedback, stale }: { feedback: ConsoleFeedback; stale: 
 }
 
 /** One phase line; the operation panel retains queue details and all phase entries. */
-function LiveScene({ snapshot, ws, theme, dispatch, stale, setupInvalid, feedbackId, centerView, volume, previewError, volumeMode, volumeResetRevision, onVolumeAvailable, camera, photo, requestRevision, onCloseMedia, runDevice, pending, onShowEquipment, onShowResult, onShowLogs, resultReason, liveBlockedReason = null }: { snapshot: EngineSnapshot; ws: WorkstationView; theme: Theme; dispatch: (c: EngineCommand) => void; stale: boolean; setupInvalid: boolean; feedbackId: string; centerView: CenterView; volume: PreviewVolume | null; previewError: string | null; volumeMode: "mip" | "opacity"; volumeResetRevision: number; onVolumeAvailable: (available: boolean) => void; camera: CameraHealth | null; photo: IndependentCapturedImage | null; requestRevision: number; onCloseMedia: () => void; runDevice: (c: EngineCommand) => Promise<EngineSnapshot>; pending: boolean; onShowEquipment: () => void; onShowResult: () => void; onShowLogs: () => void; resultReason?: string | null; liveBlockedReason?: string | null }) {
+function LiveScene({ snapshot, ws, theme, dispatch, stale, setupInvalid, feedbackId, centerView, volume, previewError, volumeMode, volumeResetRevision, onVolumeAvailable, camera, photo, requestRevision, onCloseMedia, runDevice, pending, liveBlockedReason = null }: { snapshot: EngineSnapshot; ws: WorkstationView; theme: Theme; dispatch: (c: EngineCommand) => void; stale: boolean; setupInvalid: boolean; feedbackId: string; centerView: CenterView; volume: PreviewVolume | null; previewError: string | null; volumeMode: "mip" | "opacity"; volumeResetRevision: number; onVolumeAvailable: (available: boolean) => void; camera: CameraHealth | null; photo: IndependentCapturedImage | null; requestRevision: number; onCloseMedia: () => void; runDevice: (c: EngineCommand) => Promise<EngineSnapshot>; pending: boolean; liveBlockedReason?: string | null }) {
   const [viewPreset, setViewPreset] = useState<ViewPreset>("iso");
   const [presetRevision, setPresetRevision] = useState(0);
-  const toggleScanControls = useRef<(() => void) | null>(null);
   const fallback = useSceneFallback();
   const feedback = deriveConsoleFeedback(snapshot, ws, stale, hasDeviceSessionEverEstablished());
+  const dock = ws.dock;
+  const play = dock.playMode === "pause"
+    ? { icon: "pause", label: "Pause", command: "pause" } as const
+    : dock.playMode === "resume"
+      ? { icon: "play", label: "Resume", command: "resume" } as const
+      : { icon: "play", label: "Start", command: "start_scan" } as const;
+  const setupReason = setupInvalid ? "Complete valid scan parameters first" : null;
+  const serviceReason = stale ? "Control service unavailable" : null;
+  const cardImportReason = cardImportLockReason(snapshot.cardAcquisition);
+  const homeHint = dock.homeReason || "Home turntable";
+  const restoreHint = dock.restoreReason || "After Preflight and a valid Nano reference, verify saved frames; Start continues at the next view";
   const sceneView = {
     dataState: ws.dataState,
     angleDeg: ws.scene.angleDeg,
@@ -1475,24 +1177,32 @@ function LiveScene({ snapshot, ws, theme, dispatch, stale, setupInvalid, feedbac
           volume ? <ReconstructionPreview key={ws.reconstruction.cachePath || "preview"} volume={volume} mode={volumeMode} resetRevision={volumeResetRevision} onVolumeAvailable={onVolumeAvailable} /> : <div className="recon-empty" role="status">{localize(previewError ? reconstructionMessageEn(previewError, "failed") : ws.reconstruction.status === "running" ? "Reconstructing…" : "Waiting for result data")}</div>
         )}
         <WorkstationMedia mode={centerView} camera={camera} stale={stale} photo={photo} requestRevision={requestRevision} onClose={onCloseMedia} run={runDevice} controlReason={manualControlReason(snapshot, stale) || (pending ? "Operation pending" : null)} readReason={deviceConnectionReason(snapshot, stale) || (pending ? "Operation pending" : null)} liveBlockedReason={liveBlockedReason} />
-        {centerView === "equipment" && <ControlDock
-          snapshot={snapshot}
-          ws={ws}
-          dispatch={dispatch}
-          stale={stale}
-          setupInvalid={setupInvalid}
-          toggleRef={toggleScanControls}
-        />}
-        {(centerView === "equipment" || centerView === "reconstruction") && <SceneActionIsland
+        {centerView === "equipment" && <SceneActionIsland
           state={stale ? "UNKNOWN" : feedback.state}
           tone={feedbackToneClass(stale ? "danger" : feedback.tone)}
           summary={englishDisplayText(feedback.detail.split(" · ")[0])}
           detail={englishDisplayText(feedback.detail)}
           actions={[
-            ...(centerView === "equipment" ? [{ label: "Scan controls", icon: "sliders" as const, run: () => toggleScanControls.current?.() }] : []),
-            { label: "Equipment View", icon: "cube", run: onShowEquipment },
-            { label: "Result View", icon: "image", run: onShowResult, disabledReason: resultReason || (volume ? undefined : "No volume data available") },
-            { label: "Log Aggregation", icon: "terminal", run: onShowLogs },
+            {
+              id: "home", label: "Home", icon: "crosshair", hint: homeHint,
+              disabledReason: serviceReason || setupReason || (!dock.home ? homeHint : null),
+              run: () => void dispatch({ type: "home" }),
+            },
+            {
+              id: "play", label: play.label, icon: play.icon, hint: dock.playReason || play.label,
+              disabledReason: serviceReason || cardImportReason || setupReason || (!dock.play ? dock.playReason || play.label : null),
+              run: () => void dispatch({ type: play.command }),
+            },
+            {
+              id: "restore", label: "Restore", icon: "history", hint: restoreHint,
+              disabledReason: serviceReason || setupReason || (!dock.restore ? restoreHint : null),
+              run: () => void dispatch({ type: "restore_previous" }),
+            },
+            {
+              id: "stop", label: "Stop", icon: "stop",
+              hint: "End this task · stop devices, confirm cleanup and retain every file. Use Pause to continue this scan later.",
+              run: () => void dispatch({ type: "stop" }),
+            },
           ]}
         />}
       </div>
@@ -2492,7 +2202,7 @@ export function App() {
     {localize(failureBanner)}
     <section className="workspace-body">
       <aside className="col device-column"><CameraPanel snapshot={snapshot} stale={stale} pending={pending} model={model} run={actions.run} cardImportReason={cardImportReason} onAdvanced={() => setAuxiliary("camera")} onPhoto={onPhoto} mediaRevision={requestRevision} onLive={revision => { if(revision === presentation.current) navigate("live"); }} /><TurntablePanel snapshot={snapshot} stale={stale} pending={pending} run={actions.run} onPreflight={openPreparation} onRecovery={() => setAuxiliary("recovery")} onBench={() => setAuxiliary("bench")} /></aside>
-      <section className="main-console"><LiveScene snapshot={snapshot} ws={ws} theme={theme} dispatch={dispatch} stale={stale} setupInvalid={setupInvalid} feedbackId={snapshot.updatedAt} centerView={centerView} volume={activeVolume} previewError={previewError} volumeMode={volumeMode} volumeResetRevision={volumeResetRevision} onVolumeAvailable={setVolume3DAvailable} camera={snapshot.deviceControls.camera} photo={photo} requestRevision={requestRevision} onCloseMedia={closeMedia} runDevice={actions.run} pending={pending} onShowEquipment={() => navigate("equipment")} onShowResult={() => navigate("reconstruction")} onShowLogs={() => setBottomTab("aggregate")} resultReason={availability["view.result"].reason} liveBlockedReason={cardImportReason} /></section>
+      <section className="main-console"><LiveScene snapshot={snapshot} ws={ws} theme={theme} dispatch={dispatch} stale={stale} setupInvalid={setupInvalid} feedbackId={snapshot.updatedAt} centerView={centerView} volume={activeVolume} previewError={previewError} volumeMode={volumeMode} volumeResetRevision={volumeResetRevision} onVolumeAvailable={setVolume3DAvailable} camera={snapshot.deviceControls.camera} photo={photo} requestRevision={requestRevision} onCloseMedia={closeMedia} runDevice={actions.run} pending={pending} liveBlockedReason={cardImportReason} /></section>
       <BottomConsole tab={bottomTab} onTab={setBottomTab} ws={ws} card={card} projectOperation={snapshot.operations.filter(operation => operation.device === "task_project" && operation.kind === "open_project").at(-1) || null} openingProject={openingProject} production={adapterKind === "tauri"} centerView={centerView} volumeReady={Boolean(activeVolume)} volume3DAvailable={volume3DAvailable} busy={pending} stale={stale} volumeMode={volumeMode} onVolumeMode={setVolumeMode} onResetVolume={() => setVolumeResetRevision(value => value + 1)} onOpenReconstruction={openReconstruction} onShowEquipment={() => navigate("equipment")} onStartReconstruction={startReconstruction} onCardImport={() => setAuxiliary("card")} cardGateReason={cardGateReason} onOpenProject={() => void handleMenuAction("task.openProject")} openProjectReason={availability["task.openProject"].reason} />
       <aside className="col col--right"><XrayPanel ws={ws} busy={pending || stale} dispatch={dispatch} stale={stale} /><OperationPanel snapshot={snapshot} ws={ws} stale={stale} onImport={() => setAuxiliary("card")} /></aside>
     </section><div className="app-divider" /><footer className="status-bar"><span className="status-bar__left"><i className={`status-dot ${toneClass(ws.statusbar.dotTone)}`} /><strong>{localize(stale ? "Control service unavailable · device readings UNKNOWN" : englishDisplayText(snapshot.lastError || ws.dock.playReason || ws.phaseWord))}</strong></span><div className="status-bar__right"><span>{ws.scanSetup.taskId ? unicodeDisplayText(ws.scanSetup.taskId) : localize("No task selected")}</span>{snapshot.mode === "developer_preview" && <span className="badge badge--dev">{localize("Offline preview · no hardware")}</span>}<span className={`badge badge--engine badge--${stale ? "lost" : "connected"}`}>{localize("Control service · ")}{localize(stale ? "Unavailable" : "Ready")}</span><div className="theme-toggle" role="group" aria-label={localize("Theme")}>{(["light","dark"] as const).map(value => <button key={value} className="theme-toggle__seg" aria-pressed={theme === value} onClick={() => setTheme(value)}>{localize(value === "light" ? "Light" : "Dark")}</button>)}</div></div></footer>
