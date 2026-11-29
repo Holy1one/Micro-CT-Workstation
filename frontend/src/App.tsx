@@ -1958,7 +1958,7 @@ function BottomConsole({ tab, onTab, ws, card, projectOperation, openingProject,
     : tab === "aggregate" ? "SESSION EVENTS · ALL SOURCES"
     : `${tab === "xray" ? "X-RAY" : tab === "nano" ? "TURNTABLE" : "CAMERA"} EVENTS`;
 
-  return <section className="console">
+  return <section className={tab === "reconstruction" ? "console console--reconstruction" : "console"}>
     <div className="console__tabs" role="tablist" aria-label={localize("Logs and image preview")}>
       {bottomTabs.map(item => <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} className="console__tab" onClick={() => onTab(item.id)}>
         <LineIcon name={item.icon} size={13} className="console__tab-icon" /><em>{localize(item.label)}</em><span>{localize(counts[item.id])}</span>
