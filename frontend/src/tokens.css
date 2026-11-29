@@ -181,13 +181,16 @@
   --radiusDock:    28px;
   --radiusKey:     12px;
   --radiusChip:    8px;
+  --radiusGroup:   10px;
   --radiusControl: 9px;
   --radiusSmall:   6px;
   --space1: 4px;  --space2: 8px;  --space3: 12px;
+  --space2Half: 10px;
   --space4: 16px; --space6: 24px; --space8: 32px;
 
   /* Shared comfortable scale; controls and spacing grow with the type while
      the fixed canvas and aligned bottom row stay put. */
+  --letterSpacingLabel: 0.02em;
   --fontSizeMicro: 12px;
   --fontSizeHint: 14px;
   --fontSizeLabel: 14px;

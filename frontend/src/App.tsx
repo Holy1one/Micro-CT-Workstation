@@ -1520,8 +1520,8 @@ function XrayPanel({ ws, busy, dispatch, stale }: { ws: WorkstationView; busy: b
   const scanLocked = ws.dataState === "scanning";
   const faultLocked = ws.dataState === "fault" || ws.xray.latched;
   const beamState = stale ? "unknown" : ws.xray.beamState;
+  const enableDisabled = beamState === "off" && (busy || ws.dataState === "fault" || !ws.xray.manualControlsEnabled);
   const outputText = beamState === "on" ? "ON" : beamState === "off" ? "OFF · VERIFIED" : "UNKNOWN";
-  const connected = !stale && ws.xray.connected;
   const sourceHelp = faultLocked
           ? "Device fault latched · manual beam enable is locked until device checks, Preflight and HOME complete"
           : scanLocked
@@ -1539,163 +1539,156 @@ function XrayPanel({ ws, busy, dispatch, stale }: { ws: WorkstationView; busy: b
   return (
     <section className="panel xray-panel" id="xray-panel">
       <div className="panel__header">
-        <LineIcon name="radiation" size={15} className="panel__icon" />
-        <h2>{localize("12 Watt Controller")}</h2>
+        <h2 title={localize("12 Watt Controller")}>{localize("12 Watt Controller")}</h2>
         <HelpTip text={sourceHelp} />
         <span className={`chip chip--${beamState === "on" ? "danger" : stale ? "warn" : "muted"}`}>
           {localize(beamState === "on" ? "EMITTING" : deviceConnectionLabel(ws.xray.connected, stale))}
         </span>
-      </div>
-      <div className="xray-panel__body">
-      <button
-        type="button"
-        className={`switch-btn switch-btn--block xray-connection-btn ${ws.xray.connected ? "xray-connection-btn--connected" : "switch-btn--idle"}`}
-        disabled={busy || scanLocked || ws.xray.beamOn}
-        onClick={() => void dispatch(ws.xray.connected ? { type: "xray_disconnect" } : { type: "retry_device", device: "xray" })}
-      >
-        {localize(ws.xray.connected ? "Xray Disconnect" : "Xray Connect")}
-      </button>
-      <div className="xray-channels">
-        <div className="xray-channel">
-          <span className="xray-channel__label">{localize("Voltage · kV ")}<HelpTip align="end" text="SET is your draft. Applied is the last device-confirmed sent value, available before beam ON. Measured is output telemetry. A dash means unconfirmed or unavailable." /></span>
-          <div className="xray-channel__row">
-            <div className="xray-channel__control">
-              <label className="xray-channel__draft">
-              <input
-                className="xray-channel__well"
-                aria-label={localize("Voltage setpoint in kV")}
-                value={kvDraft}
-                disabled={busy || !ws.xray.setpointControlsEnabled}
-                inputMode="decimal"
-                onChange={(event) => setKvDraft(event.target.value)}
-              />
-              </label>
-            </div>
-            <button type="button" className="send-btn" disabled={busy || !ws.xray.setpointControlsEnabled || !Number.isFinite(Number(kvDraft))} onClick={() => void dispatch({ type: "send_voltage", kv: Number(kvDraft) })}>{localize("SEND V")}</button>
-          </div>
-        </div>
-        <div className="xray-channel">
-          <span className="xray-channel__label">{localize("Current · µA ")}<HelpTip align="end" text="SET is your draft. Applied is the last device-confirmed sent value, available before beam ON. Measured is output telemetry. A dash means unconfirmed or unavailable." /></span>
-          <div className="xray-channel__row">
-            <div className="xray-channel__control">
-              <label className="xray-channel__draft">
-              <input
-                className="xray-channel__well"
-                value={uaDraft}
-                aria-label={localize("Current setpoint in microamps")}
-                disabled={busy || !ws.xray.setpointControlsEnabled}
-                inputMode="decimal"
-                onChange={(event) => setUaDraft(event.target.value)}
-              />
-              </label>
-            </div>
-            <button type="button" className="send-btn" disabled={busy || !ws.xray.setpointControlsEnabled || !Number.isFinite(Number(uaDraft))} onClick={() => void dispatch({ type: "send_current", ua: Number(uaDraft) })}>{localize("SEND I")}</button>
-          </div>
-        </div>
-      </div>
-      <div className="xray-readbacks">
-        <div className="xray-readback-row xray-readback-row--head"><span></span><span>{localize("Applied ")}</span><span>{localize("Measured ")}</span></div>
-        <div className="xray-readback-row"><span>{localize("Voltage · kV ")}</span><span className="xray-channel__monitor" aria-label={localize("Applied voltage")}><b>{localize(measured(ws.xray.connected && ws.xray.voltageConfirmed ? ws.xray.setKv : null, stale))}</b></span><span className="xray-channel__monitor"><b>{localize(measured(ws.xray.monKv, stale))}</b></span></div>
-        <div className="xray-readback-row"><span>{localize("Current · µA ")}</span><span className="xray-channel__monitor" aria-label={localize("Applied current")}><b>{localize(measured(ws.xray.connected && ws.xray.currentConfirmed ? ws.xray.setUa : null, stale))}</b></span><span className="xray-channel__monitor"><b>{localize(measured(ws.xray.monUa, stale))}</b></span></div>
-      </div>
-      <div className="xray-meters">
-        <div className="xray-meter">
-          <span>{localize("Measured power")}</span>
-          <div className="xray-meter__well">{localize(measured(ws.xray.powerW, stale))} <small>{localize("W")}</small></div>
-        </div>
-        <div className="xray-meter">
-          <span>{localize("Temperature")}</span>
-          <div className="xray-meter__well">{localize(measured(ws.xray.tempC, stale))} <small>{localize("°C")}</small></div>
-        </div>
-        <div className="xray-meter">
-          <span>{localize("Output state")}</span>
-          <div className={`xray-meter__well ${beamState === "on" ? "xray-meter__well--danger" : beamState === "off" ? "xray-meter__well--safe" : "xray-meter__well--unknown"}`}>
-            {localize(beamState === "on" ? "ON" : beamState === "off" ? "OFF" : "UNKNOWN")}
-          </div>
-        </div>
-      </div>
-      <div className={`xray-mode-banner ${scanLocked || faultLocked ? "xray-mode-banner--locked" : "xray-mode-banner--manual"}`}>
-        <span>{localize(faultLocked ? "Device fault · manual locked" : scanLocked ? "Scan control · manual locked" : "Manual source control")}</span>
-        <strong className={beamState === "on" ? "tone-danger" : beamState === "off" ? "tone-ok" : "tone-warn"}>{localize(outputText)}</strong>
-      </div>
-      <button
-        type="button"
-        className={`switch-btn switch-btn--block xray-beam-btn ${beamState !== "off" ? "switch-btn--on" : "switch-btn--idle"}`}
-        disabled={beamState === "off" && (busy || ws.dataState === "fault" || !ws.xray.manualControlsEnabled)}
-        title={localize(faultLocked ? "Device fault latched · inspect the log, then repeat Preflight and HOME" : scanLocked ? "The scan owns X-ray output" : !ws.xray.connected ? "Connect the X-ray source first" : busy ? "Wait for the current command" : "Manual X-ray output control")}
-        onClick={() => void dispatch({ type: beamState === "off" ? "xray_toggle" : "xray_off" })}
-      >
-        {localize(beamState === "off" ? "Xray Enable" : "Xray OFF")}
-      </button>
-      {beamState === "off" && (busy || ws.dataState === "fault" || !ws.xray.manualControlsEnabled) && <p className="xray-action-reason">{localize(faultLocked ? "Device fault latched · inspect the log, then repeat Preflight and HOME" : scanLocked ? "The scan owns X-ray output" : !ws.xray.connected ? "Connect the X-ray source first" : busy ? "Wait for the current command" : "Manual X-ray output unavailable")}</p>}
-      <div className="xray-secondary">
-      <div className="xray-secondary__title">{localize("Timer")}</div>
-      <div className="timer-row">
-        <div className="timer-field">
-          <span>{localize("On Sec")}</span>
-          <div className="timer-field__well">{localize(ws.xray.onSec)}</div>
-        </div>
-        <div className="timer-field">
-          <span>{localize("Off Sec")}</span>
-          <div className="timer-field__well">{localize(ws.xray.offSec)}</div>
-        </div>
         <button
           type="button"
-          className={`switch-btn switch-btn--chip ${ws.xray.timerOn ? "switch-btn--on" : "switch-btn--idle"}`}
-          disabled={busy || ws.dataState === "scanning" || !ws.xray.timerControlsEnabled}
-          onClick={() => void dispatch({ type: "timer_toggle" })}
+          className="xray-secondary-btn xray-connection-btn"
+          disabled={busy || scanLocked || ws.xray.beamOn}
+          onClick={() => void dispatch(ws.xray.connected ? { type: "xray_disconnect" } : { type: "retry_device", device: "xray" })}
         >
-          {localize(ws.xray.timerOn ? "Timer On" : "Timer Off")}
+          {localize(ws.xray.connected ? "Xray Disconnect" : "Xray Connect")}
         </button>
       </div>
-      </div>
-      <div className="safety-block xray-safety-card">
-        <div className="safety-block__head">
-          <span className="safety-block__title">{localize("DEVICE SAFETY")}</span>
-          <span className={`chip chip--${stale || !ws.xray.usbAutoShutDownKnown ? "warn" : ws.xray.usbAutoShutDown ? "muted" : "warn"}`}>
-            {localize(stale || !ws.xray.usbAutoShutDownKnown
-              ? "NOT VERIFIED"
-              : ws.xray.usbAutoShutDown
-              ? "TIMER ARMED"
-              : scanLocked
-                ? "RELEASED · SCAN OWNED"
-                : faultLocked
-                  ? "RELEASED · FAULT LOCKED"
-                : "RELEASED · MANUAL")}
-          </span>
-        </div>
-        {/* Unknown readback is already indicated by NOT VERIFIED and the indeterminate
-            control. Never claim the hardware timer is armed until confirmed. */}
-        <label className="check-row check-row--inset">
-          <input
-            type="checkbox"
-            checked={!stale && ws.xray.usbAutoShutDownKnown && ws.xray.usbAutoShutDown}
-            ref={(element) => { if (element) element.indeterminate = stale || !ws.xray.usbAutoShutDownKnown; }}
-            disabled={busy || ws.dataState === "scanning" || !ws.xray.connected}
-            onChange={() => void dispatch({ type: "usb_auto_shut_down_toggle" })}
-          />
-          <span>{localize("USB Auto Shut Down")}</span></label>
-        <div className="delay-row">
-          <div className="delay-row__field">
-            <span>{localize("Shut Down Delay")}</span>
+      <div className="xray-panel__body">
+        <div className="xray-channels">
+          <h3 className="xray-zone-title">{localize("Set")}</h3>
+          <div className="xray-channel">
+            <span className="xray-channel__label">{localize("Voltage · kV ")}<HelpTip align="end" text="SET is your draft. Applied is the last device-confirmed sent value, available before beam ON. Measured is output telemetry. A dash means unconfirmed or unavailable." /></span>
             <input
-              value={delayDraft}
-              inputMode="numeric"
-              disabled={busy || ws.dataState === "scanning" || !ws.xray.manualControlsEnabled}
-              onChange={(event) => setDelayDraft(event.target.value)}
+              className="xray-channel__well"
+              aria-label={localize("Voltage setpoint in kV")}
+              value={kvDraft}
+              disabled={busy || !ws.xray.setpointControlsEnabled}
+              inputMode="decimal"
+              onChange={(event) => setKvDraft(event.target.value)}
             />
+            <button type="button" className="xray-secondary-btn" disabled={busy || !ws.xray.setpointControlsEnabled || !Number.isFinite(Number(kvDraft))} onClick={() => void dispatch({ type: "send_voltage", kv: Number(kvDraft) })}>{localize("SEND V")}</button>
           </div>
+          <div className="xray-channel">
+            <span className="xray-channel__label">{localize("Current · µA ")}<HelpTip align="end" text="SET is your draft. Applied is the last device-confirmed sent value, available before beam ON. Measured is output telemetry. A dash means unconfirmed or unavailable." /></span>
+            <input
+              className="xray-channel__well"
+              value={uaDraft}
+              aria-label={localize("Current setpoint in microamps")}
+              disabled={busy || !ws.xray.setpointControlsEnabled}
+              inputMode="decimal"
+              onChange={(event) => setUaDraft(event.target.value)}
+            />
+            <button type="button" className="xray-secondary-btn" disabled={busy || !ws.xray.setpointControlsEnabled || !Number.isFinite(Number(uaDraft))} onClick={() => void dispatch({ type: "send_current", ua: Number(uaDraft) })}>{localize("SEND I")}</button>
+          </div>
+        </div>
+        <div className="xray-readbacks">
+          <div className="xray-readback-row xray-readback-row--head"><span></span><span>{localize("Applied ")}</span><span>{localize("Measured ")}</span></div>
+          <div className="xray-readback-row"><span>{localize("Voltage")}</span><span className="xray-channel__monitor" aria-label={localize("Applied voltage")}>{localize(measured(ws.xray.connected && ws.xray.voltageConfirmed ? ws.xray.setKv : null, stale))}</span><span className="xray-channel__monitor">{localize(measured(ws.xray.monKv, stale))}</span></div>
+          <div className="xray-readback-row"><span>{localize("Current")}</span><span className="xray-channel__monitor" aria-label={localize("Applied current")}>{localize(measured(ws.xray.connected && ws.xray.currentConfirmed ? ws.xray.setUa : null, stale))}</span><span className="xray-channel__monitor">{localize(measured(ws.xray.monUa, stale))}</span></div>
+        </div>
+        <div className="xray-meters">
+          <div className="xray-meter">
+            <span>{localize("Measured power")}</span>
+            <div className="xray-meter__well">{localize(measured(ws.xray.powerW, stale))} <small>{localize("W")}</small></div>
+          </div>
+          <div className="xray-meter">
+            <span>{localize("Temperature")}</span>
+            <div className="xray-meter__well">{localize(measured(ws.xray.tempC, stale))} <small>{localize("°C")}</small></div>
+          </div>
+          <div className="xray-meter">
+            <span>{localize("Output state")}</span>
+            <div className={`xray-meter__well ${beamState === "on" ? "xray-meter__well--danger" : beamState === "off" ? "xray-meter__well--safe" : "xray-meter__well--unknown"}`} title={localize(outputText)}>
+              {localize(beamState === "on" ? "ON" : beamState === "off" ? "OFF" : "UNKNOWN")}
+            </div>
+          </div>
+        </div>
+        <div className="xray-action">
+          {!enableDisabled && (scanLocked || faultLocked) && (
+            <div className="xray-action-reason">
+              {localize(faultLocked ? "Device fault · manual locked" : "Scan control · manual locked")}
+            </div>
+          )}
           <button
             type="button"
-            className="send-btn"
-            disabled={busy || ws.dataState === "scanning" || !ws.xray.manualControlsEnabled || !/^\d+$/.test(delayDraft.trim()) || Number(delayDraft) <= 0 || Number(delayDraft) > 65535}
-            onClick={() => void dispatch({ type: "set_usb_shutdown_delay", delay: Number(delayDraft) })}
-          >{localize("SET")}</button>
-          <span className="delay-row__device">{localize("Device ")}<strong>{localize(stale ? "–" : ws.xray.usbShutdownDelay ?? "–")}</strong></span>
+            className={`switch-btn xray-beam-btn ${beamState !== "off" ? "switch-btn--on" : "switch-btn--idle"}`}
+            disabled={enableDisabled}
+            title={localize(faultLocked ? "Device fault latched · inspect the log, then repeat Preflight and HOME" : scanLocked ? "The scan owns X-ray output" : !ws.xray.connected ? "Connect the X-ray source first" : busy ? "Wait for the current command" : "Manual X-ray output control")}
+            onClick={() => void dispatch({ type: beamState === "off" ? "xray_toggle" : "xray_off" })}
+          >
+            {localize(beamState === "off" ? "Xray Enable" : "Xray OFF")}
+          </button>
+          {enableDisabled && <p className="xray-action-reason">{localize(faultLocked ? "Device fault latched · inspect the log, then repeat Preflight and HOME" : scanLocked ? "The scan owns X-ray output" : !ws.xray.connected ? "Connect the X-ray source first" : busy ? "Wait for the current command" : "Manual X-ray output unavailable")}</p>}
+        </div>
+        <div className="xray-secondary">
+          <div className="xray-timer-card">
+            <h3 className="xray-zone-title">{localize("Timer")}</h3>
+            <div className="timer-row">
+              <div className="timer-field">
+                <span>{localize("On Sec")}</span>
+                <div className="timer-field__well">{localize(ws.xray.onSec)}</div>
+              </div>
+              <div className="timer-field">
+                <span>{localize("Off Sec")}</span>
+                <div className="timer-field__well">{localize(ws.xray.offSec)}</div>
+              </div>
+              <button
+                type="button"
+                className="xray-secondary-btn"
+                disabled={busy || ws.dataState === "scanning" || !ws.xray.timerControlsEnabled}
+                onClick={() => void dispatch({ type: "timer_toggle" })}
+              >
+                {localize(ws.xray.timerOn ? "Timer On" : "Timer Off")}
+              </button>
+            </div>
+          </div>
+          <div className="xray-safety-card">
+            <div className="safety-block__head">
+              <h3 className="xray-zone-title">{localize("DEVICE SAFETY")}</h3>
+              <span className={`chip chip--${stale || !ws.xray.usbAutoShutDownKnown ? "warn" : ws.xray.usbAutoShutDown ? "muted" : "warn"}`}>
+                {localize(stale || !ws.xray.usbAutoShutDownKnown
+                  ? "NOT VERIFIED"
+                  : ws.xray.usbAutoShutDown
+                  ? "TIMER ARMED"
+                  : scanLocked
+                    ? "RELEASED · SCAN OWNED"
+                    : faultLocked
+                      ? "RELEASED · FAULT LOCKED"
+                    : "RELEASED · MANUAL")}
+              </span>
+            </div>
+            {/* Unknown readback is already indicated by NOT VERIFIED and the indeterminate
+                control. Never claim the hardware timer is armed until confirmed. */}
+            <label className="check-row">
+              <input
+                type="checkbox"
+                checked={!stale && ws.xray.usbAutoShutDownKnown && ws.xray.usbAutoShutDown}
+                ref={(element) => { if (element) element.indeterminate = stale || !ws.xray.usbAutoShutDownKnown; }}
+                disabled={busy || ws.dataState === "scanning" || !ws.xray.connected}
+                onChange={() => void dispatch({ type: "usb_auto_shut_down_toggle" })}
+              />
+              <span>{localize("USB Auto Shut Down")}</span></label>
+            <div className="delay-row">
+              <div className="delay-row__field">
+                <span>{localize("Shut Down Delay")}</span>
+                <input
+                  aria-label={localize("Shut Down Delay")}
+                  value={delayDraft}
+                  inputMode="numeric"
+                  disabled={busy || ws.dataState === "scanning" || !ws.xray.manualControlsEnabled}
+                  onChange={(event) => setDelayDraft(event.target.value)}
+                />
+              </div>
+              <button
+                type="button"
+                className="xray-secondary-btn"
+                disabled={busy || ws.dataState === "scanning" || !ws.xray.manualControlsEnabled || !/^\d+$/.test(delayDraft.trim()) || Number(delayDraft) <= 0 || Number(delayDraft) > 65535}
+                onClick={() => void dispatch({ type: "set_usb_shutdown_delay", delay: Number(delayDraft) })}
+              >{localize("SET")}</button>
+              <span className="delay-row__device">{localize("Device ")}<strong>{localize(stale ? "–" : ws.xray.usbShutdownDelay ?? "–")}</strong></span>
+            </div>
+          </div>
         </div>
       </div>
-      </div>
-
     </section>
   );
 }
