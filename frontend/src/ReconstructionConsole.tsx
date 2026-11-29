@@ -105,11 +105,19 @@ export function ReconstructionConsole({ ws, projectOperation = null, openingProj
   const methodLabel = localize(englishDisplayText(selectedMethod?.label || "–"));
   const colourDisabledReason = !canChoose ? localize(englishDisplayText(startReason || "Unavailable")) : undefined;
   const moreMethods = localize("More methods will appear here when registered by the engine");
-  // CSS angles start at three o’clock. Centre the labels on the lower arc.
-  const dialStep = Math.min(32, 120 / Math.max(1, dialCount - 1));
-  const dialPosition = (index: number): CSSProperties => ({
-    "--dial-angle": `${90 + ((dialCount - 1) / 2 - index) * dialStep}deg`,
-  } as CSSProperties);
+  const dialSweep = 120;
+  const compactDialStep = 32;
+  const dialStep = dialCount > 3 ? dialSweep / (dialCount - 1) : compactDialStep;
+  const dialPosition = (index: number): CSSProperties => {
+    // Screen angles increase clockwise, so the upper end of the left arc is 240°.
+    const offset = ((dialCount - 1) / 2 - index) * dialStep;
+    // Tuck labels at the ends toward the console's vertical centre.
+    const labelShift = Math.sign(offset) * Math.max(0, Math.abs(offset) - compactDialStep) * 1.5;
+    return {
+      "--dial-angle": `${180 + offset}deg`,
+      "--dial-label-shift": `${labelShift}px`,
+    } as CSSProperties;
+  };
   return <div className="recon-workspace" aria-busy={loadingProject} onBlur={event => {
     if (dialOpen && event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setDialIndex(null);
   }} onKeyDown={event => {
@@ -188,7 +196,9 @@ export function ReconstructionConsole({ ws, projectOperation = null, openingProj
           event.preventDefault();
         }
       }}>
-        <span className="recon-workspace__dial-arc" aria-hidden="true" />
+        <svg className="recon-workspace__dial-arc" viewBox="-112 -112 224 224" aria-hidden="true">
+          <circle r="112" pathLength="360" strokeDasharray={`${dialSweep} ${360 - dialSweep}`} transform={`rotate(${180 - dialSweep / 2})`} />
+        </svg>
         <div role="listbox" id={dialId} aria-label={localize("Reconstruction method")}>
           {reconstruction.methods.map((entry, index) => {
             const disabled = !canEdit || !entry.enabled || entry.id !== "fdk";
