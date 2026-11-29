@@ -1526,6 +1526,10 @@ function XrayPanel({ ws, busy, dispatch, stale }: { ws: WorkstationView; busy: b
   const faultLocked = ws.dataState === "fault" || ws.xray.latched;
   const beamState = stale ? "unknown" : ws.xray.beamState;
   const enableDisabled = beamState === "off" && (busy || ws.dataState === "fault" || !ws.xray.manualControlsEnabled);
+  const actionDisabled = enableDisabled || beamState === "unknown";
+  const actionReason = faultLocked ? "Device fault latched · inspect the log, then repeat Preflight and HOME"
+    : scanLocked ? "The scan owns X-ray output" : !ws.xray.connected ? "Connect the X-ray source first"
+    : beamState === "unknown" ? "Output OFF is unconfirmed" : busy ? "Wait for the current command" : "Manual X-ray output unavailable";
   const outputText = beamState === "on" ? "ON" : beamState === "off" ? "OFF · VERIFIED" : "UNKNOWN";
   const sourceHelp = faultLocked
           ? "Device fault latched · manual beam enable is locked until device checks, Preflight and HOME complete"
@@ -1615,14 +1619,17 @@ function XrayPanel({ ws, busy, dispatch, stale }: { ws: WorkstationView; busy: b
           )}
           <button
             type="button"
-            className={`switch-btn xray-beam-btn ${beamState !== "off" ? "switch-btn--on" : "switch-btn--idle"}`}
-            disabled={enableDisabled}
-            title={localize(faultLocked ? "Device fault latched · inspect the log, then repeat Preflight and HOME" : scanLocked ? "The scan owns X-ray output" : !ws.xray.connected ? "Connect the X-ray source first" : busy ? "Wait for the current command" : "Manual X-ray output control")}
+            className={`switch-btn xray-beam-btn ${beamState === "on" ? "switch-btn--on" : "switch-btn--idle"}`}
+            disabled={actionDisabled}
+            title={localize(actionDisabled ? actionReason : "Manual X-ray output control")}
             onClick={() => void dispatch({ type: beamState === "off" ? "xray_toggle" : "xray_off" })}
           >
-            {localize(beamState === "off" ? "Xray Enable" : "Xray OFF")}
+            {localize(beamState === "on" ? "Xray OFF" : "Xray Enable")}
           </button>
-          {enableDisabled && <p className="xray-action-reason">{localize(faultLocked ? "Device fault latched · inspect the log, then repeat Preflight and HOME" : scanLocked ? "The scan owns X-ray output" : !ws.xray.connected ? "Connect the X-ray source first" : busy ? "Wait for the current command" : "Manual X-ray output unavailable")}</p>}
+          {actionDisabled && <div className="xray-action-reason">
+            <span>{localize(actionReason)}</span>
+            {beamState === "unknown" && <button type="button" onClick={() => void dispatch({ type: "xray_off" })}>{localize("Request beam shutdown")}</button>}
+          </div>}
         </div>
         <div className="xray-secondary">
           <p className="xray-zone-title">{localize("Device settings")}</p>
