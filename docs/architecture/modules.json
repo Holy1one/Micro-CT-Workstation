@@ -188,6 +188,7 @@
         "frontend/AGENTS.md",
         "frontend/src/README.md",
         "frontend/src/App.tsx",
+        "frontend/src/SceneActionIsland.tsx",
         "frontend/src/DeviceConsoles.tsx",
         "frontend/src/main.tsx",
         "frontend/src/canvas-layout.ts",

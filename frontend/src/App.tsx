@@ -7,7 +7,7 @@ import { localize } from "./i18n";
  */
 
 import { deviceConnectionLabel, englishDisplayText, unicodeDisplayText } from "./engine/native-labels";
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -30,6 +30,7 @@ import { syncDesktopLanguage } from "./platform/language";
 import { getApplicationVersion } from "./platform/updater";
 import { deriveFailureReport, deviceConnectionReason, manualControlReason } from "./engine/deviceControls";
 import { LineIcon, type LineIconName } from "./icons";
+import { SceneActionIsland } from "./SceneActionIsland";
 import { projectionError, exposureError } from "./scan-input";
 import { hasDeviceSessionEverEstablished, useEngine } from "./engine/useEngine";
 import {
@@ -1164,12 +1165,14 @@ function ControlDock({
   dispatch,
   stale = false,
   setupInvalid = false,
+  toggleRef,
 }: {
   snapshot: EngineSnapshot;
   ws: WorkstationView;
   dispatch: (c: EngineCommand) => void;
   stale?: boolean;
   setupInvalid?: boolean;
+  toggleRef?: Ref<() => void>;
 }) {
   const [hoverOpen, setHoverOpen] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   const [focusInside, setFocusInside] = useState(false);
@@ -1259,6 +1262,7 @@ function ControlDock({
     }
     setClickOpen(true);
   }, [clickOpen, collapse, clearExpandTimer]);
+  useImperativeHandle(toggleRef, () => toggleOpen, [toggleOpen]);
 
   // Escape collapses the dock from anywhere, not only while one of its own keys
   // holds focus: the dock can also be expanded by hover, and requiring focus
@@ -1418,21 +1422,10 @@ function StateFeedback({ feedback, stale }: { feedback: ConsoleFeedback; stale: 
 }
 
 /** One phase line; the operation panel retains queue details and all phase entries. */
-function SceneStatusFloat({ feedback }: { feedback: ConsoleFeedback }) {
-  // The tooltip retains the full evidence, including abnormal and unknown states.
-  const detail = localize(englishDisplayText(feedback.detail));
-  return (
-    <aside className="scene-status-float" aria-label={localize("Operation Status")} title={detail}>
-      <div className="scene-status-float__summary" role="status" aria-live="polite" aria-atomic="true">
-        <strong className={feedbackToneClass(feedback.tone)}><i aria-hidden="true" />{localize(feedback.state)}</strong>
-      </div>
-    </aside>
-  );
-}
-
-function LiveScene({ snapshot, ws, theme, dispatch, stale, setupInvalid, feedbackId, centerView, volume, previewError, volumeMode, volumeResetRevision, onVolumeAvailable, camera, photo, requestRevision, onCloseMedia, runDevice, pending, liveBlockedReason = null }: { snapshot: EngineSnapshot; ws: WorkstationView; theme: Theme; dispatch: (c: EngineCommand) => void; stale: boolean; setupInvalid: boolean; feedbackId: string; centerView: CenterView; volume: PreviewVolume | null; previewError: string | null; volumeMode: "mip" | "opacity"; volumeResetRevision: number; onVolumeAvailable: (available: boolean) => void; camera: CameraHealth | null; photo: IndependentCapturedImage | null; requestRevision: number; onCloseMedia: () => void; runDevice: (c: EngineCommand) => Promise<EngineSnapshot>; pending: boolean; liveBlockedReason?: string | null }) {
+function LiveScene({ snapshot, ws, theme, dispatch, stale, setupInvalid, feedbackId, centerView, volume, previewError, volumeMode, volumeResetRevision, onVolumeAvailable, camera, photo, requestRevision, onCloseMedia, runDevice, pending, onShowEquipment, onShowResult, onShowLogs, resultReason, liveBlockedReason = null }: { snapshot: EngineSnapshot; ws: WorkstationView; theme: Theme; dispatch: (c: EngineCommand) => void; stale: boolean; setupInvalid: boolean; feedbackId: string; centerView: CenterView; volume: PreviewVolume | null; previewError: string | null; volumeMode: "mip" | "opacity"; volumeResetRevision: number; onVolumeAvailable: (available: boolean) => void; camera: CameraHealth | null; photo: IndependentCapturedImage | null; requestRevision: number; onCloseMedia: () => void; runDevice: (c: EngineCommand) => Promise<EngineSnapshot>; pending: boolean; onShowEquipment: () => void; onShowResult: () => void; onShowLogs: () => void; resultReason?: string | null; liveBlockedReason?: string | null }) {
   const [viewPreset, setViewPreset] = useState<ViewPreset>("iso");
   const [presetRevision, setPresetRevision] = useState(0);
+  const toggleScanControls = useRef<(() => void) | null>(null);
   const fallback = useSceneFallback();
   const feedback = deriveConsoleFeedback(snapshot, ws, stale, hasDeviceSessionEverEstablished());
   const sceneView = {
@@ -1481,7 +1474,6 @@ function LiveScene({ snapshot, ws, theme, dispatch, stale, setupInvalid, feedbac
         {centerView === "reconstruction" && (
           volume ? <ReconstructionPreview key={ws.reconstruction.cachePath || "preview"} volume={volume} mode={volumeMode} resetRevision={volumeResetRevision} onVolumeAvailable={onVolumeAvailable} /> : <div className="recon-empty" role="status">{localize(previewError ? reconstructionMessageEn(previewError, "failed") : ws.reconstruction.status === "running" ? "Reconstructing…" : "Waiting for result data")}</div>
         )}
-        {centerView === "equipment" && <SceneStatusFloat feedback={feedback} />}
         <WorkstationMedia mode={centerView} camera={camera} stale={stale} photo={photo} requestRevision={requestRevision} onClose={onCloseMedia} run={runDevice} controlReason={manualControlReason(snapshot, stale) || (pending ? "Operation pending" : null)} readReason={deviceConnectionReason(snapshot, stale) || (pending ? "Operation pending" : null)} liveBlockedReason={liveBlockedReason} />
         {centerView === "equipment" && <ControlDock
           snapshot={snapshot}
@@ -1489,6 +1481,19 @@ function LiveScene({ snapshot, ws, theme, dispatch, stale, setupInvalid, feedbac
           dispatch={dispatch}
           stale={stale}
           setupInvalid={setupInvalid}
+          toggleRef={toggleScanControls}
+        />}
+        {(centerView === "equipment" || centerView === "reconstruction") && <SceneActionIsland
+          state={stale ? "UNKNOWN" : feedback.state}
+          tone={feedbackToneClass(stale ? "danger" : feedback.tone)}
+          summary={englishDisplayText(feedback.detail.split(" · ")[0])}
+          detail={englishDisplayText(feedback.detail)}
+          actions={[
+            ...(centerView === "equipment" ? [{ label: "Scan controls", icon: "sliders" as const, run: () => toggleScanControls.current?.() }] : []),
+            { label: "Equipment View", icon: "cube", run: onShowEquipment },
+            { label: "Result View", icon: "image", run: onShowResult, disabledReason: resultReason || (volume ? undefined : "No volume data available") },
+            { label: "Log Aggregation", icon: "terminal", run: onShowLogs },
+          ]}
         />}
       </div>
     </section>
@@ -2480,7 +2485,7 @@ export function App() {
     {localize(failureBanner)}
     <section className="workspace-body">
       <aside className="col device-column"><CameraPanel snapshot={snapshot} stale={stale} pending={pending} model={model} run={actions.run} cardImportReason={cardImportReason} onAdvanced={() => setAuxiliary("camera")} onPhoto={onPhoto} mediaRevision={requestRevision} onLive={revision => { if(revision === presentation.current) navigate("live"); }} /><TurntablePanel snapshot={snapshot} stale={stale} pending={pending} run={actions.run} onPreflight={openPreparation} onRecovery={() => setAuxiliary("recovery")} onBench={() => setAuxiliary("bench")} /></aside>
-      <section className="main-console"><LiveScene snapshot={snapshot} ws={ws} theme={theme} dispatch={dispatch} stale={stale} setupInvalid={setupInvalid} feedbackId={snapshot.updatedAt} centerView={centerView} volume={activeVolume} previewError={previewError} volumeMode={volumeMode} volumeResetRevision={volumeResetRevision} onVolumeAvailable={setVolume3DAvailable} camera={snapshot.deviceControls.camera} photo={photo} requestRevision={requestRevision} onCloseMedia={closeMedia} runDevice={actions.run} pending={pending} liveBlockedReason={cardImportReason} /></section>
+      <section className="main-console"><LiveScene snapshot={snapshot} ws={ws} theme={theme} dispatch={dispatch} stale={stale} setupInvalid={setupInvalid} feedbackId={snapshot.updatedAt} centerView={centerView} volume={activeVolume} previewError={previewError} volumeMode={volumeMode} volumeResetRevision={volumeResetRevision} onVolumeAvailable={setVolume3DAvailable} camera={snapshot.deviceControls.camera} photo={photo} requestRevision={requestRevision} onCloseMedia={closeMedia} runDevice={actions.run} pending={pending} onShowEquipment={() => navigate("equipment")} onShowResult={() => navigate("reconstruction")} onShowLogs={() => setBottomTab("aggregate")} resultReason={availability["view.result"].reason} liveBlockedReason={cardImportReason} /></section>
       <BottomConsole tab={bottomTab} onTab={setBottomTab} ws={ws} card={card} projectOperation={snapshot.operations.filter(operation => operation.device === "task_project" && operation.kind === "open_project").at(-1) || null} openingProject={openingProject} production={adapterKind === "tauri"} centerView={centerView} volumeReady={Boolean(activeVolume)} volume3DAvailable={volume3DAvailable} busy={pending} stale={stale} volumeMode={volumeMode} onVolumeMode={setVolumeMode} onResetVolume={() => setVolumeResetRevision(value => value + 1)} onOpenReconstruction={openReconstruction} onShowEquipment={() => navigate("equipment")} onStartReconstruction={startReconstruction} onCardImport={() => setAuxiliary("card")} cardGateReason={cardGateReason} onOpenProject={() => void handleMenuAction("task.openProject")} openProjectReason={availability["task.openProject"].reason} />
       <aside className="col col--right"><XrayPanel ws={ws} busy={pending || stale} dispatch={dispatch} stale={stale} /><OperationPanel snapshot={snapshot} ws={ws} stale={stale} onImport={() => setAuxiliary("card")} /></aside>
     </section><div className="app-divider" /><footer className="status-bar"><span className="status-bar__left"><i className={`status-dot ${toneClass(ws.statusbar.dotTone)}`} /><strong>{localize(stale ? "Control service unavailable · device readings UNKNOWN" : englishDisplayText(snapshot.lastError || ws.dock.playReason || ws.phaseWord))}</strong></span><div className="status-bar__right"><span>{ws.scanSetup.taskId ? unicodeDisplayText(ws.scanSetup.taskId) : localize("No task selected")}</span>{snapshot.mode === "developer_preview" && <span className="badge badge--dev">{localize("Offline preview · no hardware")}</span>}<span className={`badge badge--engine badge--${stale ? "lost" : "connected"}`}>{localize("Control service · ")}{localize(stale ? "Unavailable" : "Ready")}</span><div className="theme-toggle" role="group" aria-label={localize("Theme")}>{(["light","dark"] as const).map(value => <button key={value} className="theme-toggle__seg" aria-pressed={theme === value} onClick={() => setTheme(value)}>{localize(value === "light" ? "Light" : "Dark")}</button>)}</div></div></footer>

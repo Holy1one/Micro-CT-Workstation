@@ -114,6 +114,14 @@
   --islandText:            var(--textPrimary);
   --islandTextMuted:       var(--textSecondary);
   --islandTrack:           color-mix(in srgb, var(--textMuted) 42%, transparent);
+  --islandMorph:           320ms;
+  --islandStagger:         36ms;
+  --islandFade:            160ms;
+  --islandGlass:           var(--panelHeaderGlass);
+  --islandGlassFallback:   var(--panelHeader);
+  --islandShadow:          var(--shadowFloat);
+  --islandSize:            56px;
+  --islandExpandedWidth:   300px;
 
   /* ---- 语义色（颜色即语义，不要换色表达同一动作） ---- */
   --accent:        #2563D4;  /* One action blue; device safety retains its own semantic colours. */
@@ -191,6 +199,7 @@
   /* Shared comfortable scale; controls and spacing grow with the type while
      the fixed canvas and aligned bottom row stay put. */
   --letterSpacingLabel: 0.02em;
+  --fontSizeIslandStatus: 10px;
   --fontSizeMicro: 12px;
   --fontSizeHint: 14px;
   --fontSizeLabel: 14px;
@@ -298,6 +307,14 @@
   --islandText:            var(--textPrimary);
   --islandTextMuted:       var(--textSecondary);
   --islandTrack:           color-mix(in srgb, var(--textSecondary) 42%, transparent);
+  --islandMorph:           320ms;
+  --islandStagger:         36ms;
+  --islandFade:            160ms;
+  --islandGlass:           var(--panelHeaderGlass);
+  --islandGlassFallback:   var(--panelHeader);
+  --islandShadow:          var(--shadowFloat);
+  --islandSize:            56px;
+  --islandExpandedWidth:   300px;
 
   --accent:      #7DABFF;
   --actionFill:  #2F66CA;
