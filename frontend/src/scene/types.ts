@@ -33,6 +33,14 @@ export interface SceneTheme {
   stageTable: string;
   stageWall: string;
   stageGlow: number;
+  water: {
+    deep: string;
+    shallow: string;
+    foam: string;
+    sky: string;
+    reflection: number;
+    specular: number;
+  };
   rayReady: number;
   rayScanning: number;
   rayPaused: number;

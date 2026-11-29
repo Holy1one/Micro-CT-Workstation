@@ -159,6 +159,12 @@
   --stageTable:  #E8ECF1;
   --stageWall:   #F5F7FA;
   --stageGlow:   0.65;
+  --waterDeep:  #246576;
+  --waterShallow: #80B9B5;
+  --waterFoam:  #D8F4EF;
+  --waterSky:   #D9ECF6;
+  --waterReflection: 0.76;
+  --waterSpecular: 0.32;
   --rayReady:    0.05;       /* 射线层透明度：就绪（微弱预览） */
   --rayScanning: 0.2;        /* 射线层透明度：出束中（四层叠加 + 加色混合） */
   --rayPaused:   0.06;       /* 射线层透明度：暂停（基本无束） */
@@ -351,6 +357,12 @@
   --sceneLine:   #2E3A47;
   --stageTable:  #363F4D;
   --stageWall:   #303845;
+  --waterDeep:  #15394E;
+  --waterShallow: #467F92;
+  --waterFoam:  #A7CDD9;
+  --waterSky:   #6E96B8;
+  --waterReflection: 0.45;
+  --waterSpecular: 0.16;
   --stageGlow:   0.18;      /* 暗态自发光压低，否则桌面会脱离夜景 */
   --rayReady:    0.06;
   --rayScanning: 0.38;

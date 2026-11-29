@@ -24,6 +24,13 @@ export const RING_TRACK = {
   scaleOuterRadius: 421,
 } as const;
 
+export const TABLE_Y = RING_TRACK.bottomY;
+export const GARDEN_RADIUS = 560;
+export const POND_RADIUS = 310;
+export const POND_Y = TABLE_Y - 27;
+export const PLINTH_BOTTOM_Y = TABLE_Y - 136;
+export const DRAIN_ANGLES = [0.36, 1.13] as const;
+
 export const CARRIAGE = {
   mounts: {
     source: { width: 144, depth: 112, centerX: 0, centerZ: -6 },
