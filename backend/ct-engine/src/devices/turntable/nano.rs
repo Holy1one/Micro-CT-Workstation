@@ -324,7 +324,6 @@ impl Session {
 }
 
 pub struct NanoAdapter {
-    warning_resolved_for_disconnect: AtomicBool,
     session: Option<Session>,
     health: Arc<Mutex<NanoHealth>>,
 }
@@ -339,7 +338,6 @@ impl NanoAdapter {
     pub fn new() -> Self {
         let health = Arc::new(Mutex::new(NanoHealth::default()));
         Self {
-            warning_resolved_for_disconnect: AtomicBool::new(false),
             session: None,
             health,
         }
@@ -579,21 +577,11 @@ impl NanoAdapter {
         )
     }
 
-    /// The domain has already decided whether the warning can be cleared.
-    pub(crate) fn skip_warning_clear_on_disconnect(&self) {
-        self.warning_resolved_for_disconnect.store(true, Ordering::SeqCst);
-    }
-
+    /// Stop and release the serial session. Warning clearing requires explicit domain OFF confirmation.
     pub fn disconnect(&mut self) {
         let Some(mut session) = self.session.take() else {
             return;
         };
-        if !self.warning_resolved_for_disconnect.swap(false, Ordering::SeqCst) {
-            let _ = session.call(
-                |reply| WorkerCommand::XrayWarning(false, reply),
-                COMMAND_TIMEOUT,
-            );
-        }
         session.stop_best_effort();
         let _ = session.sender.send(WorkerCommand::Shutdown);
         if let Some(worker) = session.worker.take() {
@@ -2072,24 +2060,29 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn disconnect_attempts_warning_off_then_stop_before_shutdown() {
-        let state = Arc::new(Mutex::new(FakeState::default()));
-        let transport = FakeTransport::new(state.clone());
-        let mut adapter = NanoAdapter::new();
-        adapter
-            .connect_transport_for_test("COM-TEST", Box::new(transport))
-            .unwrap();
-        adapter.disconnect();
-        let writes = &state.lock().unwrap().writes;
-        let warning_off = writes
-            .iter()
-            .position(|line| line.starts_with("XRAY_WARNING ") && line.ends_with(" OFF"))
-            .unwrap();
-        let stop = writes
-            .iter()
-            .position(|line| line.starts_with("STOP "))
-            .unwrap();
-        assert!(warning_off < stop);
+    fn disconnect_and_drop_stop_without_clearing_warning() {
+        for explicit_disconnect in [true, false] {
+            let state = Arc::new(Mutex::new(FakeState::default()));
+            let mut adapter = NanoAdapter::new();
+            adapter
+                .connect_transport_for_test("COM-TEST", Box::new(FakeTransport::new(state.clone())))
+                .unwrap();
+            adapter.set_xray_warning(true).unwrap();
+            state.lock().unwrap().writes.clear();
+            if explicit_disconnect {
+                adapter.disconnect();
+                assert_eq!(adapter.health().state, NanoConnectionState::Disconnected);
+            }
+            drop(adapter);
+
+            let writes = &state.lock().unwrap().writes;
+            assert_eq!(writes.iter().filter(|line| line.starts_with("STOP ")).count(), 1, "{writes:?}");
+            assert_eq!(
+                writes.iter().filter(|line| line.starts_with("XRAY_WARNING ") && line.ends_with(" OFF")).count(),
+                0,
+                "{writes:?}"
+            );
+        }
     }
 
     #[test]

@@ -564,7 +564,6 @@ impl Engine {
                     if beam_state=="off" {
                         nano.set_xray_warning(false).map_err(|e|e.to_string())?;
                     }
-                    nano.skip_warning_clear_on_disconnect();
                     Ok(Box::new(move |engine|{
                         if beam_state!="off" {
                             engine.log("WARN","turntable",&format!("Nano warning retained on disconnect: X-ray output is {}",beam_state.to_ascii_uppercase()));
@@ -612,6 +611,7 @@ impl Engine {
                 if !self.set_kv_confirmed || !self.set_ua_confirmed {return Err("XRAY_SETPOINT_CONFIRMATION_REQUIRED");}
                 let mut xray=self.xray.as_ref().cloned().ok_or("XRAY_NOT_CONNECTED")?;
                 let nano=self.nano.clone();
+                let has_nano_owner=nano.is_some();
                 let max=self.max_xray_sec;
                 self.enqueue_device("xray","beam_on",move |cancel|{
                     if let Some(nano)=nano {
@@ -619,7 +619,13 @@ impl Engine {
                             .map_err(|error|format!("XRAY_WARNING ON failed: {error}"))?;
                     }
                     let health=xray.beam_on_shared(cancel,Instant::now()+Duration::from_secs(u64::from(max))).map_err(|e|e.to_string())?;
-                    Ok(Box::new(move |engine|{engine.cached_xray_health=Some(health);engine.beam_on=true;Ok(())}))
+                    Ok(Box::new(move |engine|{
+                        engine.cached_xray_health=Some(health);engine.beam_on=true;
+                        if !has_nano_owner {
+                            engine.log("WARN","xray","Manual beam ON without a Nano owner. Local warning unavailable.");
+                        }
+                        Ok(())
+                    }))
                 })
             }
             "send_voltage"|"send_current"=>{
@@ -1203,6 +1209,9 @@ impl Engine {
             Ok(Box::new(move |engine|{
                 if all {engine.cached_camera_health=engine.camera.as_ref().map(|camera|camera.health());}
                 engine.cached_xray_health=engine.xray.as_ref().map(|xray|xray.health());
+                if disconnect && !off_confirmed && engine.nano.is_some() {
+                    engine.log("WARN","turntable","X-ray OFF unconfirmed. Nano warning retained on disconnect.");
+                }
                 if disconnect {engine.nano=None;engine.camera=None;engine.xray=None;engine.connected=false;engine.set_kv_confirmed=false;engine.set_ua_confirmed=false;engine.usb_auto_shut_down_confirmed=false;}
                 engine.beam_on=false;
                 if all {engine.task_stop_cleanup_confirmed=true;}
@@ -1586,6 +1595,30 @@ mod tests{
     }
 
     #[test]
+    fn manual_beam_on_without_nano_reports_local_warning_unavailable() {
+        let mut engine = Engine::new(false);
+        let (xray, probe) = crate::devices::xray::test_worker(20.0, 100.0);
+        engine.xray = Some(xray);
+        engine.set_kv_confirmed = true;
+        engine.set_ua_confirmed = true;
+
+        engine.device_command("xray_toggle", json!({})).unwrap().unwrap();
+        pump(&mut engine);
+
+        assert_eq!(engine.operations.history.last().unwrap().status, "completed");
+        assert!(probe.output_enabled());
+        let snapshot = engine.snapshot();
+        assert_eq!(snapshot["workstation"]["xray"]["beamState"], "on");
+        assert_eq!(snapshot["deviceControls"]["turntable"]["connected"], false);
+        assert!(snapshot["workstation"]["consoleLogs"].as_array().unwrap().iter().any(|log|
+            log["level"] == "WARN" && log["message"] == "Manual beam ON without a Nano owner. Local warning unavailable."
+        ));
+        engine.device_command("stop", json!({})).unwrap().unwrap();
+        pump(&mut engine);
+        assert!(!probe.output_enabled());
+    }
+
+    #[test]
     fn turntable_disconnect_clears_warning_only_with_confirmed_xray_off() {
         for state in ["OFF","ON","UNKNOWN"] {
             let mut engine=Engine::new(false);
@@ -1606,13 +1639,56 @@ mod tests{
             assert_eq!(engine.operations.history.last().unwrap().status,"completed","{state}");
             assert!(engine.nano.is_none());
             // The adapter has been dropped, so this also checks its teardown.
-            let clears=events.lock().unwrap().iter()
-                .filter(|line|line.starts_with("TX XRAY_WARNING ")&&line.ends_with(" OFF")).count();
-            assert_eq!(clears,usize::from(state=="OFF"),"{state}");
+            let events = events.lock().unwrap();
+            let clears: Vec<_> = events.iter().filter_map(|line| {
+                line.strip_prefix("TX XRAY_WARNING ")?.strip_suffix(" OFF")
+            }).collect();
+            assert_eq!(clears.len(), usize::from(state == "OFF"), "{state}: {events:?}");
+            if let Some(id) = clears.first() {
+                assert!(events.contains(&format!("RX OK {id} XRAY_WARNING=OFF")), "{events:?}");
+            }
             let retained=engine.logs.iter().any(|log|log["message"]
                 ==format!("Nano warning retained on disconnect: X-ray output is {state}"));
             assert_eq!(retained,state!="OFF","{state}");
         }
+    }
+
+    #[test]
+    fn global_disconnect_without_xray_owner_retains_nano_warning() {
+        let (nano, events) = crate::devices::turntable::test_delayed_stop_nano();
+        let mut engine = Engine::new(false);
+        engine.nano = Some(nano);
+        engine.connected = true;
+        engine.ever_xray = true;
+
+        engine.device_command("disconnect", json!({})).unwrap().unwrap();
+        pump(&mut engine);
+
+        assert_eq!(engine.operations.history.last().unwrap().status, "completed");
+        assert!(engine.nano.is_none());
+        assert_eq!(engine.snapshot()["workstation"]["xray"]["beamState"], "unknown");
+        let events = events.lock().unwrap();
+        assert_eq!(events.iter().filter(|line| line.starts_with("TX XRAY_WARNING ") && line.ends_with(" ON")).count(), 1, "{events:?}");
+        assert_eq!(events.iter().filter(|line| line.starts_with("TX XRAY_WARNING ") && line.ends_with(" OFF")).count(), 0, "{events:?}");
+        assert!(engine.logs.iter().any(|log| log["level"] == "WARN"
+            && log["message"] == "X-ray OFF unconfirmed. Nano warning retained on disconnect."));
+    }
+
+    #[test]
+    fn shutdown_with_unconfirmed_xray_off_releases_nano_without_clearing_warning() {
+        let (nano, events) = crate::devices::turntable::test_delayed_stop_nano();
+        let mut engine = Engine::new(false);
+        engine.nano = Some(nano);
+        engine.connected = true;
+        engine.ever_xray = true;
+
+        let error = engine.shutdown().unwrap_err();
+
+        assert!(error.contains("OFF unconfirmed"), "{error}");
+        assert!(engine.nano.is_none());
+        let events = events.lock().unwrap();
+        assert!(events.iter().any(|line| line.starts_with("RX OK ") && line.ends_with(" XRAY_WARNING=ON")), "{events:?}");
+        assert_eq!(events.iter().filter(|line| line.starts_with("TX XRAY_WARNING ") && line.ends_with(" OFF")).count(), 0, "{events:?}");
     }
 
     #[test]
