@@ -1407,7 +1407,7 @@ i.tone-danger { background: var(--danger); }
   user-select: none;
   animation: recon-picker-content var(--durFeedback) var(--easeControl);
 }
-.recon-workspace__picker-list:focus-visible { outline: none; }
+.recon-workspace .recon-workspace__picker-list:focus-visible { outline: none; }
 .recon-workspace__picker:has(.recon-workspace__picker-list:focus-visible) .recon-workspace__picker-window { border-color: var(--focusRing); }
 @keyframes recon-picker-content { from { opacity: 0; } }
 .recon-workspace .recon-workspace__picker-option {
