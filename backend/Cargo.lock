@@ -595,7 +595,7 @@ dependencies = [
 
 [[package]]
 name = "ct-engine"
-version = "0.9.66"
+version = "0.9.67"
 dependencies = [
  "chrono",
  "getrandom 0.3.4",
@@ -612,7 +612,7 @@ dependencies = [
 
 [[package]]
 name = "ct-workstation"
-version = "0.9.66"
+version = "0.9.67"
 dependencies = [
  "base64 0.22.1",
  "ct-engine",
