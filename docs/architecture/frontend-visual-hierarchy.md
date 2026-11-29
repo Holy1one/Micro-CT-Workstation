@@ -80,6 +80,18 @@
 
 在 `prefers-reduced-motion: reduce` 下所有动效即时完成。动效不承载安全语义，状态文字和语义色必须独立可见。
 
+## 场景操作岛（Expanding FAB Island）
+
+三维视口右下角只保留一个浮动入口，替代原先的只读状态浮卡：
+
+- **收起**：56px 圆形按钮（`--islandSize`），语义色圆环 + 图标；`aria-expanded="false"`，名称包含当前反馈状态。
+- **展开**：原地膨胀为 300px 宽（`--islandExpandedWidth`）、高度按菜单行数计算，`border-radius` 由 `50%` 形变到 `--radiusGroup`；尺寸与圆角用 `--islandMorph`（320ms）+ `--easeControl`。
+- **菜单错峰**：行按 `--islandStagger`（36ms）依次出现，单项 `--islandFade`（160ms）完成 opacity + 4px 位移；收起时错峰归零。
+- **材质**：功能层玻璃 `--islandGlass`（18px blur + saturate），`--islandGlassFallback` 提供不支持 `backdrop-filter` 时的实色回退；数据正文不进入浮岛。
+- **行为**：再次点击、点击外部、Escape、窗口失焦均收起；展开聚焦第一项，收起焦点回到按钮；方向键/Home/End 在菜单内移动。
+- **内容**：反馈状态与摘要只读展示，菜单项只复用既有回调（扫描控制、设备视图、结果视图、汇总日志）；不可用项禁用并在行内写明原因。
+- 结果视图下浮岛整体上移（`bottom` 36px），避免压住底部投影进度条；`prefers-reduced-motion` 时形变与错峰均即时。
+
 ## 安全文案
 
 UNKNOWN、未确认、失联、超时和关束未确认须明确显示文字，同时使用适当的警告或危险语义色；不能只靠颜色、图标或动效。不得将未知显示为 OFF、正常或安全完成，也不得将设定值冒充实测值。绿色确认文字只用于已读回确认的关束或确认状态。
