@@ -1620,6 +1620,7 @@ function XrayPanel({ ws, busy, dispatch, stale }: { ws: WorkstationView; busy: b
           {enableDisabled && <p className="xray-action-reason">{localize(faultLocked ? "Device fault latched · inspect the log, then repeat Preflight and HOME" : scanLocked ? "The scan owns X-ray output" : !ws.xray.connected ? "Connect the X-ray source first" : busy ? "Wait for the current command" : "Manual X-ray output unavailable")}</p>}
         </div>
         <div className="xray-secondary">
+          <p className="xray-zone-title">{localize("Device settings")}</p>
           <div className="xray-timer-card">
             <h3 className="xray-zone-title">{localize("Timer")}</h3>
             <div className="timer-row">
