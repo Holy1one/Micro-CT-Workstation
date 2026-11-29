@@ -528,6 +528,7 @@ i.tone-danger { background: var(--danger); }
 
 .scene-island {
   --islandShapeDelay: var(--islandFade);
+  --islandStatusHeight: calc(var(--islandSize) - 1px);
   position: absolute;
   top: 16px;
   left: 16px;
@@ -545,7 +546,7 @@ i.tone-danger { background: var(--danger); }
 .scene-island[data-open="true"] {
   --islandShapeDelay: 0s;
   width: var(--islandExpandedWidth);
-  height: calc(var(--islandSize) + var(--islandRows) * var(--islandRowHeight) + 2px);
+  height: calc(var(--islandStatusHeight) + var(--islandRows) * var(--islandRowHeight) + 2px);
   border-radius: var(--radiusPanel);
 }
 
@@ -624,8 +625,9 @@ i.tone-danger { background: var(--danger); }
   display: flex;
   align-items: center;
   gap: 4px;
-  height: calc(var(--islandSize) - 1px);
+  height: var(--islandStatusHeight);
   padding-inline-start: var(--islandSize);
+  padding-inline-end: var(--space2);
   color: var(--textSecondary);
   font-size: var(--fontSizeHint);
   white-space: nowrap;
@@ -638,7 +640,7 @@ i.tone-danger { background: var(--danger); }
 .scene-island__row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space3);
   width: 100%;
   height: var(--islandRowHeight);
   padding: 0 8px;
@@ -649,6 +651,7 @@ i.tone-danger { background: var(--danger); }
   font-size: var(--fontSizeBody);
   font-weight: var(--fontWeightMedium);
   text-align: start;
+  white-space: nowrap;
   cursor: pointer;
 }
 .scene-island__row[data-action="home"] { --actionColor: var(--btnHome); }
@@ -673,7 +676,7 @@ i.tone-danger { background: var(--danger); }
 .scene-island[data-open="true"] :is(.scene-island__status, .scene-island__row) {
   opacity: 1;
   transform: none;
-  transition-delay: calc(var(--islandMorph) + var(--islandRow, 0) * var(--islandStagger));
+  transition-delay: calc(var(--islandMorph) / 2 + var(--islandRow, 0) * var(--islandStagger));
 }
 @media (prefers-reduced-motion: reduce) {
   .scene-island,
@@ -1236,7 +1239,7 @@ i.tone-danger { background: var(--danger); }
 @keyframes recon-picker-appear { from { opacity: 0; } }
 .recon-workspace .recon-workspace__picker-option {
   --pickerAngle: calc(var(--pickerOffset) * var(--reconPickerAngleStep));
-  --pickerX: calc(var(--reconPickerArcRadius) * (cos(var(--pickerAngle)) - 1));
+  --pickerX: calc(var(--reconPickerArcOffsetStep) * var(--pickerOffset) * var(--pickerOffset));
   --pickerY: calc(var(--reconPickerArcRadius) * sin(var(--pickerAngle)));
   --pickerDot: var(--space1);
   position: absolute;
@@ -1263,7 +1266,7 @@ i.tone-danger { background: var(--danger); }
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  rotate: calc(-1 * var(--pickerAngle));
+  rotate: var(--pickerAngle);
   transition: rotate var(--motionControl) var(--easeControl);
 }
 .recon-workspace__picker-mark {

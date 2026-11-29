@@ -124,7 +124,7 @@
   --islandProgressSize:    42px;
   --islandSize:            56px;
   --islandCircle:          50%;
-  --islandExpandedWidth:   300px;
+  --islandExpandedWidth:   224px;
 
   /* ---- 语义色（颜色即语义，不要换色表达同一动作） ---- */
   --accent:        #2563D4;  /* One action blue; device safety retains its own semantic colours. */
@@ -206,6 +206,7 @@
   --fontSizeDialActive: 22px;
   --reconPickerRow: 48px;
   --reconPickerArcRadius: 420px;
+  --reconPickerArcOffsetStep: 9px;
   --reconPickerAngleStep: 5deg;
   --reconPickerDragStep: 37px;
   --reconPickerDotNear: 6px;
@@ -321,7 +322,7 @@
   --islandGlassFallback:   var(--panelHeader);
   --islandShadow:          var(--shadowFloat);
   --islandSize:            56px;
-  --islandExpandedWidth:   300px;
+  --islandExpandedWidth:   224px;
 
   --accent:      #7DABFF;
   --actionFill:  #2F66CA;
