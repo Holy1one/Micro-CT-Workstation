@@ -260,6 +260,10 @@ export class DeviceSessionEvidenceTracker {
     return this.value;
   }
 
+  hasEstablishedXraySession(engineSessionId: string): boolean {
+    return this.currentSessionId === engineSessionId && this.observed.xray;
+  }
+
   observeSnapshot(snapshotValue: unknown, successfulCommand?: EngineCommand): DeviceSessionEverEstablished {
     const snapshot = parseSnapshot(snapshotValue);
     if (!snapshot || snapshot.engineSessionId === null) return (this.value = "unknown");
@@ -268,6 +272,9 @@ export class DeviceSessionEvidenceTracker {
       this.currentSessionId = snapshot.engineSessionId;
       this.observed = emptyDeviceEvidence();
     }
+    // A corroborated X-ray link remains positive evidence even if the Nano
+    // link fields disagree and the aggregate device history is unknown.
+    if (snapshot.xrayConnected && isConnectedState(snapshot.xrayState)) this.observed.xray = true;
     const currentEvidence = snapshotDeviceEvidence(snapshot);
     if (!currentEvidence) return (this.value = "unknown");
     const commandEvidence = commandDeviceEvidence(successfulCommand, snapshot, currentEvidence);
@@ -335,6 +342,10 @@ const deviceSessionEvidence = new DeviceSessionEvidenceTracker();
 /** Returns `false` only after an identified clean engine startup; unknown must fail closed. */
 export function hasDeviceSessionEverEstablished(): DeviceSessionEverEstablished {
   return deviceSessionEvidence.hasEverEstablished();
+}
+
+export function hasEstablishedXraySession(engineSessionId: string): boolean {
+  return deviceSessionEvidence.hasEstablishedXraySession(engineSessionId);
 }
 
 function observeDeviceSessionSnapshot(snapshot: EngineSnapshot, command?: EngineCommand): void {

@@ -32,7 +32,7 @@ import { deriveFailureReport, deviceConnectionReason, manualControlReason } from
 import { LineIcon, type LineIconName } from "./icons";
 import { SceneActionIsland } from "./SceneActionIsland";
 import { projectionError, exposureError } from "./scan-input";
-import { hasDeviceSessionEverEstablished, useEngine } from "./engine/useEngine";
+import { hasDeviceSessionEverEstablished, hasEstablishedXraySession, useEngine } from "./engine/useEngine";
 import {
   chooseImageDirectory,
   chooseScanProjectDirectory,
@@ -1215,7 +1215,7 @@ function LiveScene({ snapshot, ws, theme, dispatch, stale, setupInvalid, feedbac
 /* Right column                                                        */
 /* ------------------------------------------------------------------ */
 
-function XrayPanel({ ws, busy, dispatch, stale }: { ws: WorkstationView; busy: boolean; dispatch: (c: EngineCommand) => Promise<void>; stale: boolean }) {
+function XrayPanel({ ws, busy, dispatch, stale, xraySessionEstablished }: { ws: WorkstationView; busy: boolean; dispatch: (c: EngineCommand) => Promise<void>; stale: boolean; xraySessionEstablished: boolean }) {
   const [kvDraft, setKvDraft] = useState(ws.xray.setKv.toFixed(1));
   const [uaDraft, setUaDraft] = useState(ws.xray.setUa.toFixed(1));
   const [delayDraft, setDelayDraft] = useState(String(ws.xray.usbShutdownDelay ?? 5));
@@ -1236,11 +1236,15 @@ function XrayPanel({ ws, busy, dispatch, stale }: { ws: WorkstationView; busy: b
   const scanLocked = ws.dataState === "scanning";
   const faultLocked = ws.dataState === "fault" || ws.xray.latched;
   const beamState = stale ? "unknown" : ws.xray.beamState;
+  const sourceExists = ws.xray.connected || xraySessionEstablished;
+  const showBeamOffConfirmation = sourceExists && (beamState === "unknown" || beamState === "on");
   const enableDisabled = beamState === "off" && (busy || ws.dataState === "fault" || !ws.xray.manualControlsEnabled);
   const actionDisabled = enableDisabled || beamState === "unknown";
-  const actionReason = faultLocked ? "Device fault latched · inspect the log, then repeat Preflight and HOME"
-    : scanLocked ? "The scan owns X-ray output" : !ws.xray.connected ? "Connect the X-ray source first"
-    : beamState === "unknown" ? "Output OFF is unconfirmed" : busy ? "Wait for the current command" : "Manual X-ray output unavailable";
+  const actionReason = !sourceExists ? "Connect the X-ray source first"
+    : faultLocked ? "Device fault latched · inspect the log, then repeat Preflight and HOME"
+    : scanLocked ? "The scan owns X-ray output" : beamState === "unknown" ? "Output OFF is unconfirmed"
+    : !ws.xray.connected ? "Connect the X-ray source first"
+    : busy ? "Wait for the current command" : "Manual X-ray output unavailable";
   const outputText = beamState === "on" ? "ON" : beamState === "off" ? "OFF · VERIFIED" : "UNKNOWN";
   const sourceHelp = faultLocked
           ? "Device fault latched · manual beam enable is locked until device checks, Preflight and HOME complete"
@@ -1328,18 +1332,24 @@ function XrayPanel({ ws, busy, dispatch, stale }: { ws: WorkstationView; busy: b
               {localize(faultLocked ? "Device fault · manual locked" : "Scan control · manual locked")}
             </div>
           )}
-          <button
-            type="button"
-            className={`switch-btn xray-beam-btn ${beamState === "on" ? "switch-btn--on" : "switch-btn--idle"}`}
-            disabled={actionDisabled}
-            title={localize(actionDisabled ? actionReason : "Manual X-ray output control")}
-            onClick={() => void dispatch({ type: beamState === "off" ? "xray_toggle" : "xray_off" })}
-          >
-            {localize(beamState === "on" ? "Xray OFF" : "Xray Enable")}
-          </button>
+          {!showBeamOffConfirmation && (
+            <button
+              type="button"
+              className={`switch-btn xray-beam-btn ${beamState === "on" ? "switch-btn--on" : "switch-btn--idle"}`}
+              disabled={actionDisabled}
+              title={localize(actionDisabled ? actionReason : "Manual X-ray output control")}
+              onClick={() => void dispatch({ type: beamState === "off" ? "xray_toggle" : "xray_off" })}
+            >
+              {localize(beamState === "on" ? "Xray OFF" : "Xray Enable")}
+            </button>
+          )}
           {actionDisabled && <p className="xray-action-reason">{localize(actionReason)}</p>}
-          {beamState === "unknown" && (
-            <button type="button" className="xray-secondary-btn xray-shutdown-btn" onClick={() => void dispatch({ type: "xray_off" })}>
+          {showBeamOffConfirmation && (
+            <button
+              type="button"
+              className={`xray-shutdown-btn ${beamState === "on" ? "switch-btn xray-beam-btn switch-btn--on" : "xray-secondary-btn"}`}
+              onClick={() => void dispatch({ type: "xray_off" })}
+            >
               {localize("Request beam-off confirmation")}
             </button>
           )}
@@ -2207,7 +2217,7 @@ export function App() {
       <aside className="col device-column"><CameraPanel snapshot={snapshot} stale={stale} pending={pending} model={model} run={actions.run} cardImportReason={cardImportReason} onAdvanced={() => setAuxiliary("camera")} onPhoto={onPhoto} mediaRevision={requestRevision} onLive={revision => { if(revision === presentation.current) navigate("live"); }} /><TurntablePanel snapshot={snapshot} stale={stale} pending={pending} run={actions.run} onPreflight={openPreparation} onRecovery={() => setAuxiliary("recovery")} onBench={() => setAuxiliary("bench")} /></aside>
       <section className="main-console"><LiveScene snapshot={snapshot} ws={ws} theme={theme} dispatch={dispatch} stale={stale} setupInvalid={setupInvalid} feedbackId={snapshot.updatedAt} centerView={centerView} volume={activeVolume} previewError={previewError} volumeMode={volumeMode} volumeResetRevision={volumeResetRevision} onVolumeAvailable={setVolume3DAvailable} camera={snapshot.deviceControls.camera} photo={photo} requestRevision={requestRevision} onCloseMedia={closeMedia} runDevice={actions.run} pending={pending} liveBlockedReason={cardImportReason} /></section>
       <BottomConsole tab={bottomTab} onTab={setBottomTab} ws={ws} card={card} projectOperation={snapshot.operations.filter(operation => operation.device === "task_project" && operation.kind === "open_project").at(-1) || null} openingProject={openingProject} production={adapterKind === "tauri"} centerView={centerView} volumeReady={Boolean(activeVolume)} volume3DAvailable={volume3DAvailable} busy={pending} stale={stale} volumeMode={volumeMode} onVolumeMode={setVolumeMode} onResetVolume={() => setVolumeResetRevision(value => value + 1)} onOpenReconstruction={openReconstruction} onShowEquipment={() => navigate("equipment")} onStartReconstruction={startReconstruction} onCardImport={() => setAuxiliary("card")} cardGateReason={cardGateReason} onOpenProject={() => void handleMenuAction("task.openProject")} openProjectReason={availability["task.openProject"].reason} />
-      <aside className="col col--right"><XrayPanel ws={ws} busy={pending || stale} dispatch={dispatch} stale={stale} /><OperationPanel snapshot={snapshot} ws={ws} stale={stale} onImport={() => setAuxiliary("card")} /></aside>
+      <aside className="col col--right"><XrayPanel ws={ws} busy={pending || stale} dispatch={dispatch} stale={stale} xraySessionEstablished={hasEstablishedXraySession(snapshot.engineSessionId)} /><OperationPanel snapshot={snapshot} ws={ws} stale={stale} onImport={() => setAuxiliary("card")} /></aside>
     </section><div className="app-divider" /><footer className="status-bar"><span className="status-bar__left"><i className={`status-dot ${toneClass(ws.statusbar.dotTone)}`} /><strong>{localize(stale ? "Control service unavailable · device readings UNKNOWN" : englishDisplayText(snapshot.lastError || ws.dock.playReason || ws.phaseWord))}</strong></span><div className="status-bar__right"><span>{ws.scanSetup.taskId ? unicodeDisplayText(ws.scanSetup.taskId) : localize("No task selected")}</span>{snapshot.mode === "developer_preview" && <span className="badge badge--dev">{localize("Offline preview · no hardware")}</span>}<span className={`badge badge--engine badge--${stale ? "lost" : "connected"}`}>{localize("Control service · ")}{localize(stale ? "Unavailable" : "Ready")}</span><div className="theme-toggle" role="group" aria-label={localize("Theme")}>{(["light","dark"] as const).map(value => <button key={value} className="theme-toggle__seg" aria-pressed={theme === value} onClick={() => setTheme(value)}>{localize(value === "light" ? "Light" : "Dark")}</button>)}</div></div></footer>
     {localize(info)}<UpdateDialog open={update} onClose={() => setUpdate(false)} />
     {auxiliary === "camera" && <CameraSettingsDialog snapshot={snapshot} pending={pending} stale={stale} model={model} run={actions.run} onClose={() => setAuxiliary(null, auxiliaryRevision)} onStop={stop} />}
