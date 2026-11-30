@@ -9,8 +9,8 @@ import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useRef, useState } from "react";
 import { OrthographicCamera as OrthographicCameraImpl, PCFSoftShadowMap, Vector3 } from "three";
 import { EquipmentScene } from "./EquipmentScene";
-import { CAMERA_CONSTRAINTS, CAMERA_PRESETS } from "./scene-config";
-import { applyFrustumHeight, computeFitZoom, FRUSTUM_HEIGHT, measuredFrustumAspect } from "./scene-fit";
+import { CAMERA_CONSTRAINTS, CAMERA_PRESETS, GARDEN_RADIUS, RING_TRACK } from "./scene-config";
+import { applyFrustumHeight, computeFitZoom, computeIsoZoom, FRUSTUM_HEIGHT, measuredFrustumAspect } from "./scene-fit";
 import { useSceneTheme } from "./theme-three";
 import type { SceneViewModel, ViewPreset } from "./types";
 
@@ -20,6 +20,7 @@ const VIEW_CENTER_SHIFT = 0.05;
 /** The subset of OrbitControls this rig touches, kept local so the store's
  *  untyped `controls` slot stays honest at the call sites. */
 type OrbitLike = {
+  enableDamping?: boolean;
   target?: { set: (x: number, y: number, z: number) => void };
   minZoom?: number;
   maxZoom?: number;
@@ -158,6 +159,15 @@ function CameraRig({ preset, presetRevision }: { preset: ViewPreset; presetRevis
 
     const target = new Vector3(...CAMERA_CONSTRAINTS.target);
     const eyeDirection = new Vector3(...CAMERA_PRESETS[preset]).sub(target);
+    const isIso = preset === "iso";
+    if (isIso) target.y = (RING_TRACK.bottomY + RING_TRACK.baseTopY) / 2;
+    const orbit = controls as OrbitLike | null;
+    if (isIso && presetChanged && orbit?.enableDamping) {
+      // Consume any pending orbit delta before setting the preset pose.
+      orbit.enableDamping = false;
+      orbit.update?.();
+      orbit.enableDamping = true;
+    }
 
     let cancelled = false;
     let retried = false;
@@ -180,17 +190,20 @@ function CameraRig({ preset, presetRevision }: { preset: ViewPreset; presetRevis
       }
       if (fit === null) return;
 
-      orthographic.zoom = fit;
-      // Moving the camera and orbit target upward puts the equipment below the
-      // dock while retaining the same preset direction and orbit pivot.
-      const screenUp = new Vector3(0, 1, 0).applyQuaternion(orthographic.quaternion);
-      const offset = screenUp.multiplyScalar(FRUSTUM_HEIGHT * VIEW_CENTER_SHIFT / fit);
-      orthographic.position.add(offset);
-      target.add(offset);
+      orthographic.zoom = isIso
+        ? computeIsoZoom(scene, orthographic, Math.round(size.width), Math.round(size.height), 2 * GARDEN_RADIUS) ?? fit
+        : fit;
+      if (!isIso) {
+        // Keep the existing clearance below the dock for front and top.
+        const screenUp = new Vector3(0, 1, 0).applyQuaternion(orthographic.quaternion);
+        const offset = screenUp.multiplyScalar(FRUSTUM_HEIGHT * VIEW_CENTER_SHIFT / fit);
+        orthographic.position.add(offset);
+        target.add(offset);
+      }
       orthographic.updateProjectionMatrix();
       orthographic.updateMatrixWorld();
-      const orbit = controls as OrbitLike | null;
       if (orbit?.target) {
+        // Keep the zoom limits based on the original fit for all presets.
         orbit.minZoom = fit * CAMERA_CONSTRAINTS.minZoom;
         orbit.maxZoom = fit * CAMERA_CONSTRAINTS.maxZoom;
         orbit.target.set(target.x, target.y, target.z);

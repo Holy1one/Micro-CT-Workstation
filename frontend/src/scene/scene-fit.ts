@@ -1,7 +1,9 @@
 import {
   Box3,
+  Matrix4,
   Vector3,
   type Camera,
+  type Mesh,
   type Object3D,
   type OrthographicCamera,
 } from "three";
@@ -9,6 +11,8 @@ import {
 export const FRUSTUM_HEIGHT = 1200;
 export const FIT_WIDTH = 0.88;
 export const FIT_HEIGHT = 0.82;
+const ISO_STAGE_WIDTH_FRACTION = 0.88;
+const ISO_EDGE_LIMIT = 0.98;
 
 /** Keep the aspect comparison away from a divide-by-zero on a collapsed box. */
 const MIN_EXTENT = 1e-6;
@@ -64,12 +68,10 @@ export function measuredFrustumAspect(camera: OrthographicCamera): number | null
   return width / height;
 }
 
-/** Collect visible mesh bounds, ignoring helpers excluded by this scene. */
-export function collectSceneBounds(root: Object3D): Box3 {
-  const bounds = new Box3();
-  const scratch = new Box3();
+function visitFitMeshes(root: Object3D, visit: (mesh: Mesh) => void): void {
   root.traverse((object) => {
-    if (!(object as { isMesh?: boolean }).isMesh) return;
+    const mesh = object as Mesh;
+    if (!mesh.isMesh) return;
 
     let excluded = false;
     let ancestor: Object3D | null = object;
@@ -80,10 +82,52 @@ export function collectSceneBounds(root: Object3D): Box3 {
     }
     if (excluded && !object.userData?.includeInFit) return;
 
-    scratch.setFromObject(object);
+    visit(mesh);
+  });
+}
+
+/** Collect visible mesh bounds, ignoring helpers excluded by this scene. */
+export function collectSceneBounds(root: Object3D): Box3 {
+  const bounds = new Box3();
+  const scratch = new Box3();
+  visitFitMeshes(root, (mesh) => {
+    scratch.setFromObject(mesh);
     if (!scratch.isEmpty()) bounds.union(scratch);
   });
   return bounds;
+}
+
+/** Fit around the fixed stage centre, leaving clearance for the fitted geometry. */
+export function computeIsoZoom(
+  root: Object3D,
+  camera: Camera,
+  viewWidth: number,
+  viewHeight: number,
+  stageDiameter: number,
+): number | null {
+  if (!(viewWidth > 0) || !(viewHeight > 0)) return null;
+  const frustumWidth = FRUSTUM_HEIGHT * viewWidth / viewHeight;
+  const meshToCamera = new Matrix4();
+  const point = new Vector3();
+  let halfWidth = MIN_EXTENT;
+  let halfHeight = MIN_EXTENT;
+  root.updateMatrixWorld();
+  // World-space boxes overestimate the diagonal extent of the circular stage.
+  visitFitMeshes(root, (mesh) => {
+    const positions = mesh.geometry.getAttribute("position");
+    if (!positions) return;
+    meshToCamera.multiplyMatrices(camera.matrixWorldInverse, mesh.matrixWorld);
+    for (let index = 0; index < positions.count; index += 1) {
+      point.fromBufferAttribute(positions, index).applyMatrix4(meshToCamera);
+      halfWidth = Math.max(halfWidth, Math.abs(point.x));
+      halfHeight = Math.max(halfHeight, Math.abs(point.y));
+    }
+  });
+  return Math.min(
+    frustumWidth * ISO_STAGE_WIDTH_FRACTION / stageDiameter,
+    frustumWidth * ISO_EDGE_LIMIT / (2 * halfWidth),
+    FRUSTUM_HEIGHT * ISO_EDGE_LIMIT / (2 * halfHeight),
+  );
 }
 
 /** Fit the projected bounds rather than world axes: each preset has a different screen extent. */
