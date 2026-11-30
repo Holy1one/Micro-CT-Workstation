@@ -124,7 +124,7 @@
   --islandProgressSize:    42px;
   --islandSize:            56px;
   --islandCircle:          50%;
-  --islandExpandedWidth:   224px;
+  --islandExpandedWidth:   176px;
 
   /* ---- 语义色（颜色即语义，不要换色表达同一动作） ---- */
   --accent:        #2563D4;  /* One action blue; device safety retains its own semantic colours. */
@@ -340,7 +340,7 @@
   --islandGlassFallback:   var(--panelHeader);
   --islandShadow:          var(--shadowFloat);
   --islandSize:            56px;
-  --islandExpandedWidth:   224px;
+  --islandExpandedWidth:   176px;
 
   --accent:      #7DABFF;
   --actionFill:  #2F66CA;
