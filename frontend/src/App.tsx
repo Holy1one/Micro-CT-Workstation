@@ -278,7 +278,7 @@ function MenuBar({
         {MENU_GROUPS.map((group) => {
           const open = openMenu === group.label;
           return (
-            <span className="menu-group" key={group.label}>
+            <span className={group.label === "Task" ? "menu-group menu-group--task" : "menu-group"} key={group.label}>
               <button
                 type="button"
                 className={`sys-menu__item ${open ? "is-open" : ""}`}
@@ -295,6 +295,7 @@ function MenuBar({
                 <div className="menu-dropdown" role="menu" aria-label={localize(`${group.label} menu`)}>
                   {group.entries.map((entry) => {
                     const state = availability[entry.id];
+                    const title = localize(englishDisplayText(state.reason ?? entry.description ?? entry.label));
                     return (
                       <button
                         key={entry.id}
@@ -303,7 +304,7 @@ function MenuBar({
                         className="menu-dropdown__item"
                         disabled={!state.available}
                         aria-disabled={!state.available}
-                        title={localize(englishDisplayText(state.reason ?? entry.label))}
+                        title={entry.description && state.reason ? `${localize(entry.description)}\n${title}` : title}
                         onClick={() => {
                           setOpenMenu(null);
                           onAction(entry.id);

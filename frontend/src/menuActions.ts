@@ -7,19 +7,19 @@ export type MenuActionId =
   | "view.equipment" | "view.result" | "view.photo" | "view.live" | "view.images" | "view.reconstruction" | "view.logs"
   | "tools.deviceDiagnostics" | "tools.exportLog" | "tools.preferences"
   | "help.userGuide" | "help.safetyNotes" | "help.troubleshooting" | "help.checkUpdate" | "help.about";
-export interface MenuEntry { id: MenuActionId; label: string; icon: LineIconName }
+export interface MenuEntry { id: MenuActionId; label: string; icon: LineIconName; description?: string }
 export interface MenuGroup { label: TopMenu; entries: readonly MenuEntry[] }
 export const MENU_GROUPS: readonly MenuGroup[] = [
   { label: "Task", entries: [
     { id: "task.new", label: "New Scan Task…", icon: "task-new" },
     { id: "task.openProject", label: "Open Scan Project…", icon: "folder-open" },
-    { id: "task.prepare", label: "Scan Preparation / Preflight…", icon: "shield-check" },
+    { id: "task.prepare", label: "Scan Preparation…", icon: "shield-check", description: "Scan Preparation / Preflight…" },
     { id: "task.play", label: "Start Scan", icon: "shield-check" },
     { id: "task.stop", label: "Stop", icon: "warning" },
-    { id: "task.restore", label: "Restore Unfinished Scan…", icon: "history" },
-    { id: "task.abandon", label: "Abandon Task / Retain Files…", icon: "warning" },
+    { id: "task.restore", label: "Restore Scan…", icon: "history", description: "Restore Unfinished Scan…" },
+    { id: "task.abandon", label: "Abandon Task…", icon: "warning", description: "Abandon Task / Retain Files…" },
     { id: "task.openFolder", label: "Open Task Folder", icon: "folder-open" },
-    { id: "task.resetDraft", label: "Reset Preparation Draft…", icon: "reset" },
+    { id: "task.resetDraft", label: "Reset Draft…", icon: "reset", description: "Reset Preparation Draft…" },
   ] },
   { label: "Devices", entries: [
     { id: "devices.camera", label: "Camera Controls", icon: "camera" },

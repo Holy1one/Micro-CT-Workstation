@@ -250,6 +250,23 @@ button[aria-busy="true"] { cursor: progress; }
   gap: 9px;
   transition: background-color var(--durFast) var(--easeOut);
 }
+.menu-group--task { position: static; }
+.menu-group--task .menu-dropdown {
+  /* Keep the camera controls and the expanded scene actions clear. */
+  left: 36%;
+  min-width: max-content;
+}
+.design-canvas:has(.workstation-media-layer) .menu-group--task .menu-dropdown {
+  /* Drop below the photo and Live View toolbars. */
+  top: 200px;
+}
+.menu-group--task .menu-dropdown__item {
+  height: var(--controlHeightCompact);
+  min-height: var(--controlHeightCompact);
+  font-size: var(--fontSizeMenuCompact);
+  line-height: 1.25;
+  white-space: nowrap;
+}
 .menu-dropdown__icon { flex: 0 0 auto; color: var(--textSecondary); transition: color var(--durFast) var(--easeOut); }
 .menu-dropdown__item:hover:not(:disabled) { background: var(--neutralSoft); }
 .menu-dropdown__item:hover:not(:disabled) .menu-dropdown__icon { color: var(--accent); }
