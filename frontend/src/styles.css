@@ -493,36 +493,30 @@ i.tone-danger { background: var(--danger); }
 .scene-lock {
   position: relative;
   z-index: 3;
-  display: grid;
-  grid-template-columns: 20px repeat(2, max-content);
-  align-items: center;
   flex: 0 0 auto;
-  padding: 3px;
-  border-radius: 10px;
-  background: var(--segTrack);
-  box-shadow: inset 0 1px 1px var(--line);
+  /* Keep the preset-to-switch gap at 8px after the workstation zoom. */
+  margin-inline-start: calc(8px / var(--workstation-zoom, 1) - 8px);
 }
-.scene-lock__icon { justify-self: center; color: var(--textMuted); }
-.scene-lock__segment > button {
-  width: 100%;
-  height: 26px;
-  padding: 0 8px;
+.scene-lock__switch {
+  display: flex;
+  align-items: center;
+  gap: var(--space2);
+  min-block-size: var(--controlHeightCompact);
+  padding: 0;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--radiusControl);
   background: transparent;
-  color: var(--textMuted);
-  font: var(--fontWeightStrong) var(--fontSizeHint) var(--fontUi);
+  color: var(--textPrimary);
+  font-size: var(--fontSizeBody);
+  font-weight: var(--fontWeightMedium);
   white-space: nowrap;
   cursor: pointer;
 }
-.scene-lock__segment > button:hover { color: var(--accent); }
-.scene-lock__segment > button[aria-pressed="true"] {
-  background: var(--segActiveBg);
-  box-shadow: var(--selectionShadow);
-  color: var(--textPrimary);
-}
+.scene-lock__icon { color: var(--textMuted); }
 .scene-lock__tooltip {
   position: absolute;
+  display: grid;
+  gap: var(--space1);
   visibility: hidden;
   inset: 100% 0 auto auto;
   width: max-content;
@@ -535,7 +529,7 @@ i.tone-danger { background: var(--danger); }
   font-size: var(--fontSizeHint);
   pointer-events: none;
 }
-.scene-lock__segment > button:is(:hover, :focus-visible) + .scene-lock__tooltip { visibility: visible; }
+.scene-lock__switch:is(:hover, :focus-visible) + .scene-lock__tooltip { visibility: visible; }
 
 .live-scene--reconstruction { background: var(--well); }
 .recon-empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--textSecondary); font-size: var(--fontSizeBody); }
@@ -1198,29 +1192,29 @@ i.tone-danger { background: var(--danger); }
 }
 :root .recon-workspace .recon-workspace__switch:disabled { background: transparent; }
 .recon-workspace__switch:nth-child(3) { grid-row: 2; grid-column: 1; }
-.recon-workspace__switch-track {
+.switch-track {
   flex: none;
   display: flex;
   align-items: center;
   inline-size: var(--controlHeight);
-  block-size: var(--reconSwitchHeight);
+  block-size: var(--switchHeight);
   padding-inline: 1px;
-  border-radius: var(--reconSwitchHeight);
+  border-radius: var(--switchHeight);
   background: var(--textMuted);
 }
-.recon-workspace__switch-track::before {
+.switch-track::before {
   content: "";
-  inline-size: var(--reconSwitchThumb);
-  block-size: var(--reconSwitchThumb);
+  inline-size: var(--switchThumb);
+  block-size: var(--switchThumb);
   border-radius: var(--radiusRound);
   background: var(--panel);
   transition: transform var(--motionControl) var(--easeControl);
 }
-.recon-workspace__switch[aria-checked="true"] .recon-workspace__switch-track { background: var(--accent); }
-.recon-workspace__switch[aria-checked="true"] .recon-workspace__switch-track::before {
-  transform: translateX(calc(var(--controlHeight) - var(--reconSwitchThumb) - 2px));
+[role="switch"][aria-checked="true"] .switch-track { background: var(--accent); }
+[role="switch"][aria-checked="true"] .switch-track::before {
+  transform: translateX(calc(var(--controlHeight) - var(--switchThumb) - 2px));
 }
-.recon-workspace__switch:disabled .recon-workspace__switch-track { opacity: var(--reconDisabledTrackOpacity); }
+.recon-workspace__switch:disabled .switch-track { opacity: var(--reconDisabledTrackOpacity); }
 .recon-workspace .recon-workspace__reset {
   grid-area: 1 / 3 / span 2;
   min-block-size: var(--controlHeight);
@@ -2133,9 +2127,15 @@ button.help-tip:hover { color: var(--accent); background: var(--accentSoft); }
     background: Highlight; color: HighlightText; forced-color-adjust: none;
   }
   .camera-advanced__tab.is-active .camera-advanced__count { color: inherit; }
-  .scene-lock__segment > button[aria-pressed="true"] {
-    background: Highlight; color: HighlightText; forced-color-adjust: none;
+  .switch-track {
+    forced-color-adjust: none;
+    background: ButtonFace;
+    outline: 1px solid ButtonText;
+    outline-offset: -1px;
   }
+  .switch-track::before { background: ButtonText; }
+  [role="switch"][aria-checked="true"] .switch-track { background: Highlight; outline-color: Highlight; }
+  [role="switch"][aria-checked="true"] .switch-track::before { background: HighlightText; }
 }
 
 /* Bench safety and scan-preparation refusal hierarchy. */

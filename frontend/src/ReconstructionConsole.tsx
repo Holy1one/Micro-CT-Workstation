@@ -299,6 +299,6 @@ function ViewSwitch({ label, checked, disabled, title, onClick }: {
   return <button type="button" className="recon-workspace__switch" role="switch" aria-checked={checked}
     disabled={disabled} title={title} onClick={onClick}>
     <span>{label}</span>
-    <span className="recon-workspace__switch-track" aria-hidden="true" />
+    <span className="switch-track" aria-hidden="true" />
   </button>;
 }

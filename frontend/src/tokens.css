@@ -233,8 +233,8 @@
   --reconPickerAddInk: #7a7a7a;
   --reconPickerAddFill: rgb(128 128 128 / 8%);
   --reconPickerAddHover: rgb(128 128 128 / 18%);
-  --reconSwitchHeight: 20px;
-  --reconSwitchThumb: 18px;
+  --switchHeight: 20px;
+  --switchThumb: 18px;
   --reconDisabledTrackOpacity: 0.55;
   --fontSizeSection: 16px;
   --fontSizeReadout: 22px;

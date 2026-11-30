@@ -4,10 +4,6 @@ import { localize } from "../i18n";
 import type { ViewLock } from "./types";
 
 const VIEW_LOCK_KEY = "micro-ct-workstation.view-lock";
-const OPTIONS = [
-  ["equipment", "Follow equipment", "Keep the equipment fixed as the sample turns"],
-  ["sample", "Follow sample", "Keep the sample fixed as the equipment turns around it"],
-] as const;
 
 export function useViewLock() {
   const [value, setValue] = useState<ViewLock>(() => {
@@ -30,24 +26,25 @@ export function useViewLock() {
 
 export function ViewLockControl({ value, onChange }: { value: ViewLock; onChange: (mode: ViewLock) => void }) {
   const id = useId();
+  const followsSample = value === "sample";
   return (
-    <div className="scene-lock" role="group" aria-label={localize("View lock")}>
-      <LockSimple className="scene-lock__icon" size={14} aria-hidden="true" />
-      {OPTIONS.map(([mode, label, tooltip]) => (
-        <div className="scene-lock__segment" key={mode}>
-          <button
-            type="button"
-            aria-pressed={value === mode}
-            aria-describedby={`${id}-${mode}`}
-            onClick={() => onChange(mode)}
-          >
-            {localize(label)}
-          </button>
-          <span className="scene-lock__tooltip" id={`${id}-${mode}`} role="tooltip">
-            {localize(tooltip)}
-          </span>
-        </div>
-      ))}
+    <div className="scene-lock">
+      <button
+        className="scene-lock__switch"
+        type="button"
+        role="switch"
+        aria-checked={followsSample}
+        aria-describedby={id}
+        onClick={() => onChange(followsSample ? "equipment" : "sample")}
+      >
+        <LockSimple className="scene-lock__icon" size={14} aria-hidden="true" />
+        <span>{localize("Follow sample")}</span>
+        <span className="switch-track" aria-hidden="true" />
+      </button>
+      <span className="scene-lock__tooltip" id={id} role="tooltip">
+        <span><strong>{localize("On")}</strong>{" · "}{localize("Keep the sample fixed as the equipment turns around it")}</span>
+        <span><strong>{localize("Off")}</strong>{" · "}{localize("Keep the equipment fixed as the sample turns")}</span>
+      </span>
     </div>
   );
 }

@@ -7,7 +7,7 @@ import { localize } from "./i18n";
  */
 
 import { deviceConnectionLabel, englishDisplayText, unicodeDisplayText } from "./engine/native-labels";
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -2214,7 +2214,7 @@ export function App() {
     setPreparationError(null);
     return runScanPreparationRequest(preparationScope.current, draft, () => preparationContext.current, actions.run, setPreparationStage, setPreparationError);
   };
-  return <main className="viewport-shell"><div className="design-canvas" style={{zoom:canvasLayout.zoom,width:`${canvasLayout.designWidth}px`,height:`${canvasLayout.designHeight}px`}}><MenuBar theme={theme} availability={availability} onAction={id => void handleMenuAction(id)} version={version} /><div className="app-divider" />
+  return <main className="viewport-shell"><div className="design-canvas" style={{"--workstation-zoom":canvasLayout.zoom,zoom:"var(--workstation-zoom)",width:`${canvasLayout.designWidth}px`,height:`${canvasLayout.designHeight}px`} as CSSProperties}><MenuBar theme={theme} availability={availability} onAction={id => void handleMenuAction(id)} version={version} /><div className="app-divider" />
     {localize(failureBanner)}
     <section className="workspace-body">
       <aside className="col device-column"><CameraPanel snapshot={snapshot} stale={stale} pending={pending} model={model} run={actions.run} cardImportReason={cardImportReason} onAdvanced={() => setAuxiliary("camera")} onPhoto={onPhoto} mediaRevision={requestRevision} onLive={revision => { if(revision === presentation.current) navigate("live"); }} /><TurntablePanel snapshot={snapshot} stale={stale} pending={pending} run={actions.run} onPreflight={openPreparation} onRecovery={() => setAuxiliary("recovery")} onBench={() => setAuxiliary("bench")} /></aside>
