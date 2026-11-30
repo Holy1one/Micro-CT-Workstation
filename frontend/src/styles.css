@@ -1272,7 +1272,8 @@ i.tone-danger { background: var(--danger); }
 .recon-workspace .recon-workspace__picker-option {
   --pickerAngle: calc(var(--pickerOffset) * var(--reconPickerAngleStep));
   --pickerX: calc(var(--reconPickerArcOffsetStep) * var(--pickerOffset) * var(--pickerOffset));
-  --pickerY: calc(var(--reconPickerArcRadius) * sin(var(--pickerAngle)));
+  --pickerDistanceY: calc(var(--reconPickerFirstGap) + var(--reconPickerSecondGap) + var(--reconPickerThirdGap));
+  --pickerY: calc(clamp(-1, var(--pickerOffset), 1) * var(--pickerDistanceY));
   position: absolute;
   top: 50%;
   left: 50%;
@@ -1303,15 +1304,19 @@ i.tone-danger { background: var(--danger); }
   transition: rotate var(--motionControl) var(--easeControl);
 }
 .recon-workspace .recon-workspace__picker-option:is([data-offset="-1"], [data-offset="1"]) {
+  --pickerDistanceY: var(--reconPickerFirstGap);
   font-size: var(--fontSizeDialNear);
   opacity: 0.8;
+}
+.recon-workspace .recon-workspace__picker-option:is([data-offset="-2"], [data-offset="2"]) {
+  --pickerDistanceY: calc(var(--reconPickerFirstGap) + var(--reconPickerSecondGap));
 }
 .recon-workspace .recon-workspace__picker-option[data-offset="0"] {
   z-index: 1;
   inline-size: 100%;
   block-size: var(--reconPickerRow);
   color: var(--reconPickerSelectedInk);
-  font-size: var(--fontSizeDialActive);
+  font-size: var(--fontSizeDialSelected);
   font-weight: var(--fontWeightBold);
   opacity: 1;
 }

@@ -210,9 +210,12 @@
   --fontSizeDialDistant: 13px;
   --fontSizeDialNear: 18px;
   --fontSizeDialActive: 22px;
+  --fontSizeDialSelected: 26px;
   --reconPickerRow: 48px;
-  --reconPickerArcRadius: 420px;
-  --reconPickerArcOffsetStep: 4px;
+  --reconPickerFirstGap: 46px;
+  --reconPickerSecondGap: 30px;
+  --reconPickerThirdGap: 22px;
+  --reconPickerArcOffsetStep: 9px;
   --reconPickerAngleStep: 5deg;
   --reconPickerDragStep: 37px;
   --reconPickerWheelHeight: calc(3.75 * var(--reconPickerRow));
