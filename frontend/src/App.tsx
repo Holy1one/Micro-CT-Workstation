@@ -47,6 +47,7 @@ import {
   type TopMenu,
 } from "./menuActions";
 import { LiveSceneCanvas } from "./scene/LiveSceneCanvas";
+import { useViewLock, ViewLockControl } from "./scene/ViewLockControl";
 import { ReconstructionPreview, type PreviewVolume } from "./scene/ReconstructionPreview";
 import { StaticSceneFallback } from "./scene/StaticSceneFallback";
 import { useSceneFallback } from "./scene/useSceneFallback";
@@ -1117,6 +1118,7 @@ function StateFeedback({ feedback, stale }: { feedback: ConsoleFeedback; stale: 
 function LiveScene({ snapshot, ws, theme, dispatch, stale, setupInvalid, feedbackId, centerView, volume, previewError, volumeMode, volumeResetRevision, onVolumeAvailable, camera, photo, requestRevision, onCloseMedia, runDevice, pending, liveBlockedReason = null }: { snapshot: EngineSnapshot; ws: WorkstationView; theme: Theme; dispatch: (c: EngineCommand) => void; stale: boolean; setupInvalid: boolean; feedbackId: string; centerView: CenterView; volume: PreviewVolume | null; previewError: string | null; volumeMode: "mip" | "opacity"; volumeResetRevision: number; onVolumeAvailable: (available: boolean) => void; camera: CameraHealth | null; photo: IndependentCapturedImage | null; requestRevision: number; onCloseMedia: () => void; runDevice: (c: EngineCommand) => Promise<EngineSnapshot>; pending: boolean; liveBlockedReason?: string | null }) {
   const [viewPreset, setViewPreset] = useState<ViewPreset>("iso");
   const [presetRevision, setPresetRevision] = useState(0);
+  const [viewLock, setViewLock] = useViewLock();
   const fallback = useSceneFallback();
   const feedback = deriveConsoleFeedback(snapshot, ws, stale, hasDeviceSessionEverEstablished());
   const dock = ws.dock;
@@ -1163,6 +1165,7 @@ function LiveScene({ snapshot, ws, theme, dispatch, stale, setupInvalid, feedbac
           </button>
           ))}
         </div>}
+        {centerView === "equipment" && <ViewLockControl value={viewLock} onChange={setViewLock} />}
       </div>
       <div className={`live-scene ${centerView === "reconstruction" ? "live-scene--reconstruction" : ""}`}>
         {/* Keep the live canvas and its orbit state mounted across result navigation. */}
@@ -1170,7 +1173,7 @@ function LiveScene({ snapshot, ws, theme, dispatch, stale, setupInvalid, feedbac
           {fallback.reason ? (
             <StaticSceneFallback view={sceneView} reason={fallback.reason} />
           ) : (
-            <LiveSceneCanvas view={sceneView} status={feedback} preset={viewPreset} presetRevision={presetRevision} onContextLost={fallback.setContextLost} />
+            <LiveSceneCanvas view={sceneView} status={feedback} preset={viewPreset} presetRevision={presetRevision} viewLock={viewLock} onContextLost={fallback.setContextLost} />
           )}
         </div>
         {centerView === "reconstruction" && (

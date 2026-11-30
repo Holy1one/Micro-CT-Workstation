@@ -237,6 +237,7 @@
       ],
       "publicApi": [
         "frontend/src/scene/LiveSceneCanvas.tsx",
+        "frontend/src/scene/ViewLockControl.tsx",
         "frontend/src/scene/types.ts"
       ],
       "risk": "medium",

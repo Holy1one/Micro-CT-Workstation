@@ -44,6 +44,9 @@ export function readSceneTheme(): SceneTheme {
     chassis: readColor("--chassis"),
     stageTable: readColor("--stageTable"),
     stageWall: readColor("--stageWall"),
+    stageRock: readColor("--stageRock"),
+    stageGrass: readColor("--stageGrass"),
+    stageStone: readColor("--stageStone"),
     stageGlow: readOpacity("--stageGlow", 0.3),
     water: {
       deep: readColor("--waterDeep"),

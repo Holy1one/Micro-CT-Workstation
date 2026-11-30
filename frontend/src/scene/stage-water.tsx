@@ -74,10 +74,14 @@ const POOL_FRAGMENT = /* glsl */ `
   uniform vec3 uSky;
   uniform float uReflection;
   uniform float uSpecular;
+  uniform vec2 uStageYaw;
   varying vec3 vWorldPosition;
 
   void main() {
-    vec2 p = vWorldPosition.xz;
+    // Evaluate the existing surface in its own frame so the ripple centres
+    // follow the drain mouths when the landscape shares the camera orbit.
+    mat2 worldToStage = mat2(uStageYaw.x, uStageYaw.y, -uStageYaw.y, uStageYaw.x);
+    vec2 p = worldToStage * vWorldPosition.xz;
     float radius = length(p) / uRadius;
     vec2 toOutletA = p - uOutletA;
     vec2 toOutletB = p - uOutletB;
@@ -100,6 +104,7 @@ const POOL_FRAGMENT = /* glsl */ `
     vec3 eye = isOrthographic
       ? vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2])
       : normalize(cameraPosition - vWorldPosition);
+    eye.xz = worldToStage * eye.xz;
     float incidence = clamp(dot(normal, eye), 0.0, 1.0);
     float fresnel = 0.02 + 0.98 * pow(1.0 - incidence, 5.0);
     vec3 reflected = reflect(-eye, normal);
@@ -256,6 +261,7 @@ export function StageWater({ theme, reducedMotion }: { theme: SceneTheme; reduce
         uSky: { value: new THREE.Color(water.sky) },
         uReflection: { value: water.reflection },
         uSpecular: { value: water.specular },
+        uStageYaw: { value: new THREE.Vector2(1, 0) },
       },
       cascades: DRAIN_ANGLES.map((angle) => ({ ...common, uPhase: { value: angle * 47 } })),
       spray: { uTime, uFoam: common.uFoam },
@@ -291,7 +297,10 @@ export function StageWater({ theme, reducedMotion }: { theme: SceneTheme; reduce
 
   return (
     <group>
-      <mesh position={[0, POND_Y, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+      <mesh position={[0, POND_Y, 0]} rotation={[-Math.PI / 2, 0, 0]} onBeforeRender={function (this: THREE.Mesh) {
+        const basis = this.matrixWorld.elements;
+        uniforms.pond.uStageYaw.value.set(basis[0], -basis[2]);
+      }}>
         <circleGeometry args={[POOL_SURFACE_RADIUS, 64]} />
         <shaderMaterial vertexShader={WATER_VERTEX} fragmentShader={POOL_FRAGMENT} uniforms={uniforms.pond} />
       </mesh>

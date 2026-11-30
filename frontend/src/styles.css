@@ -472,6 +472,7 @@ i.tone-danger { background: var(--danger); }
 }
 .scene-view-control {
   position: relative; isolation: isolate; display: grid; grid-template-columns: repeat(3, 1fr);
+  flex: 0 0 198px;
   width: 198px; padding: 3px; border-radius: 10px; background: var(--segTrack);
   box-shadow: inset 0 1px 1px var(--line);
 }
@@ -488,6 +489,53 @@ i.tone-danger { background: var(--danger); }
 .scene-view-control .scene-view-btn:hover { background: transparent; color: var(--accent); }
 .scene-view-control .scene-view-btn.active:hover { color: var(--textPrimary); }
 .scene-view-control .scene-view-btn:active:not(:disabled) { transform: none; box-shadow: none; background-image: linear-gradient(var(--pressedOverlay), var(--pressedOverlay)); }
+
+.scene-lock {
+  position: relative;
+  z-index: 3;
+  display: grid;
+  grid-template-columns: 20px repeat(2, minmax(0, 1fr));
+  align-items: center;
+  flex: 0 0 228px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--segTrack);
+  box-shadow: inset 0 1px 1px var(--line);
+}
+.scene-lock__icon { justify-self: center; color: var(--textMuted); }
+.scene-lock__segment > button {
+  width: 100%;
+  height: 26px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--textMuted);
+  font: var(--fontWeightStrong) var(--fontSizeHint) var(--fontUi);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.scene-lock__segment > button:hover { color: var(--accent); }
+.scene-lock__segment > button[aria-pressed="true"] {
+  background: var(--segActiveBg);
+  box-shadow: var(--selectionShadow);
+  color: var(--textPrimary);
+}
+.scene-lock__tooltip {
+  position: absolute;
+  visibility: hidden;
+  inset: 100% 0 auto auto;
+  width: max-content;
+  max-width: 260px;
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radiusControl);
+  background: var(--panel);
+  color: var(--textPrimary);
+  font-size: var(--fontSizeHint);
+  pointer-events: none;
+}
+.scene-lock__segment > button:is(:hover, :focus-visible) + .scene-lock__tooltip { visibility: visible; }
 
 .live-scene--reconstruction { background: var(--well); }
 .recon-empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--textSecondary); font-size: var(--fontSizeBody); }
@@ -2081,6 +2129,9 @@ button.help-tip:hover { color: var(--accent); background: var(--accentSoft); }
     background: Highlight; color: HighlightText; forced-color-adjust: none;
   }
   .camera-advanced__tab.is-active .camera-advanced__count { color: inherit; }
+  .scene-lock__segment > button[aria-pressed="true"] {
+    background: Highlight; color: HighlightText; forced-color-adjust: none;
+  }
 }
 
 /* Bench safety and scan-preparation refusal hierarchy. */

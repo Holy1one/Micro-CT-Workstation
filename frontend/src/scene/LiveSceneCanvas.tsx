@@ -6,22 +6,23 @@
 
 import { OrbitControls, OrthographicCamera } from "@react-three/drei";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { useEffect, useRef, useState } from "react";
-import { OrthographicCamera as OrthographicCameraImpl, PCFSoftShadowMap, Vector3 } from "three";
+import { useEffect, useRef, useState, type RefObject } from "react";
+import { OrthographicCamera as OrthographicCameraImpl, PCFSoftShadowMap, Quaternion, Vector3, type Group } from "three";
 import { EquipmentScene } from "./EquipmentScene";
 import { CAMERA_CONSTRAINTS, CAMERA_PRESETS, GARDEN_RADIUS, RING_TRACK } from "./scene-config";
 import { applyFrustumHeight, computeFitZoom, computeIsoZoom, FRUSTUM_HEIGHT, measuredFrustumAspect } from "./scene-fit";
 import { useSceneTheme } from "./theme-three";
-import type { SceneViewModel, ViewPreset } from "./types";
+import type { SceneViewModel, ViewLock, ViewPreset } from "./types";
 
 /** Leave room at the top for the centered view dock and at the edges for the ring. */
 const VIEW_CENTER_SHIFT = 0.05;
+const WORLD_UP = new Vector3(0, 1, 0);
 
 /** The subset of OrbitControls this rig touches, kept local so the store's
  *  untyped `controls` slot stays honest at the call sites. */
 type OrbitLike = {
   enableDamping?: boolean;
-  target?: { set: (x: number, y: number, z: number) => void };
+  target?: Vector3;
   minZoom?: number;
   maxZoom?: number;
   update?: () => void;
@@ -83,12 +84,24 @@ function SceneCanvasSettings({ reducedMotion, onContextLost }: { reducedMotion: 
   return null;
 }
 
-function CameraRig({ preset, presetRevision }: { preset: ViewPreset; presetRevision: number }) {
+function CameraRig({ preset, presetRevision, viewLock, sampleYaw, surroundings }: {
+  preset: ViewPreset;
+  presetRevision: number;
+  viewLock: ViewLock;
+  sampleYaw: RefObject<number>;
+  surroundings: RefObject<Group | null>;
+}) {
   const { camera, controls, invalidate, scene, size, gl } = useThree();
   const orthographic = camera as OrthographicCameraImpl;
   /** Latest reported canvas box, for the per-frame projection guard below. */
   const viewport = useRef({ width: size.width, height: size.height });
   viewport.current = { width: size.width, height: size.height };
+  const appliedYaw = useRef(0);
+  const [yawRotation] = useState(() => new Quaternion());
+  const lastPosition = useRef("");
+  const lastFrustum = useRef("");
+
+  useEffect(() => { invalidate(); }, [invalidate, viewLock]);
 
   useFrame(() => {
     // Mandatory, and deliberately independent of every other decision this rig
@@ -109,15 +122,37 @@ function CameraRig({ preset, presetRevision }: { preset: ViewPreset; presetRevis
       if (applyFrustumHeight(orthographic, guardWidth, guardHeight)) invalidate();
     }
 
-    gl.domElement.dataset.cameraPosition = camera.position.toArray().join(",");
+    // OrbitControls runs first. Rotate its eye and target together around the
+    // sample axis, preserving the user's orbit, zoom and preset elevation.
+    const yaw = viewLock === "sample" ? sampleYaw.current : 0;
+    if (yaw !== appliedYaw.current) {
+      yawRotation.setFromAxisAngle(WORLD_UP, yaw - appliedYaw.current);
+      camera.position.applyQuaternion(yawRotation);
+      camera.quaternion.premultiply(yawRotation);
+      (controls as OrbitLike | null)?.target?.applyQuaternion(yawRotation);
+      appliedYaw.current = yaw;
+    }
+    // The landscape shares the sample's reference frame. The machine remains
+    // fixed in world coordinates, so its bearing changes in the camera view.
+    if (surroundings.current) surroundings.current.rotation.y = yaw;
+
+    const { x, y, z } = camera.position;
+    const position = `${x},${y},${z}`;
+    if (position !== lastPosition.current) {
+      gl.domElement.dataset.cameraPosition = position;
+      lastPosition.current = position;
+    }
     // Publish the live projection so a skew or stale frustum can be detected
     // from outside without instrumenting the scene: for an orthographic camera
     // (right-left)/(top-bottom) must stay equal to the canvas aspect ratio.
     if (Number.isFinite(orthographic.left) && Number.isFinite(orthographic.right)) {
-      gl.domElement.dataset.cameraFrustum =
+      const frustum =
         `${(orthographic.right - orthographic.left).toFixed(4)},${(orthographic.top - orthographic.bottom).toFixed(4)},${orthographic.zoom.toFixed(6)}`;
-      gl.domElement.dataset.cameraAspect =
-        (measuredFrustumAspect(orthographic) ?? 0).toFixed(6);
+      if (frustum !== lastFrustum.current) {
+        gl.domElement.dataset.cameraFrustum = frustum;
+        gl.domElement.dataset.cameraAspect = (measuredFrustumAspect(orthographic) ?? 0).toFixed(6);
+        lastFrustum.current = frustum;
+      }
     }
   });
 
@@ -175,6 +210,8 @@ function CameraRig({ preset, presetRevision }: { preset: ViewPreset; presetRevis
     const apply = () => {
       if (cancelled) return;
       applyFrustumHeight(orthographic, size.width, size.height);
+      appliedYaw.current = 0;
+      if (surroundings.current) surroundings.current.rotation.y = 0;
       orthographic.position.copy(target).add(eyeDirection);
       orthographic.lookAt(target);
       orthographic.updateMatrixWorld();
@@ -216,7 +253,7 @@ function CameraRig({ preset, presetRevision }: { preset: ViewPreset; presetRevis
     return () => {
       cancelled = true;
     };
-  }, [camera, controls, invalidate, orthographic, preset, presetRevision, scene, fitKey]);
+  }, [camera, controls, invalidate, orthographic, preset, presetRevision, scene, fitKey, surroundings]);
   return null;
 }
 
@@ -225,16 +262,20 @@ export function LiveSceneCanvas({
   status,
   preset,
   presetRevision = 0,
+  viewLock = "equipment",
   onContextLost,
 }: {
   view: SceneViewModel;
   status: SceneFeedback;
   preset: ViewPreset;
   presetRevision?: number;
+  viewLock?: ViewLock;
   onContextLost: () => void;
 }) {
   const sceneTheme = useSceneTheme();
   const reducedMotion = usePrefersReducedMotion();
+  const sampleYaw = useRef(0);
+  const surroundings = useRef<Group>(null);
   return (
     <Canvas
       className="scene-canvas"
@@ -271,8 +312,8 @@ export function LiveSceneCanvas({
       />
       {/* After the bench: the rig measures the scene, so it has to run once the
           geometry is in the graph. */}
-      <EquipmentScene view={view} status={status} reducedMotion={reducedMotion} theme={sceneTheme} />
-      <CameraRig preset={preset} presetRevision={presetRevision} />
+      <EquipmentScene view={view} status={status} reducedMotion={reducedMotion} theme={sceneTheme} sampleYaw={sampleYaw} surroundings={surroundings} />
+      <CameraRig preset={preset} presetRevision={presetRevision} viewLock={viewLock} sampleYaw={sampleYaw} surroundings={surroundings} />
     </Canvas>
   );
 }

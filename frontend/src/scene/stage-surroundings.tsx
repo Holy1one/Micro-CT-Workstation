@@ -7,7 +7,8 @@
 import { useEffect } from "react";
 import { useThree } from "@react-three/fiber";
 import * as THREE from "three";
-import { DRAIN_ANGLES, GARDEN_RADIUS, PLINTH_BOTTOM_Y, POND_RADIUS, POND_Y, TABLE_Y } from "./scene-config";
+import { GARDEN_RADIUS, PLINTH_BOTTOM_Y, POND_Y, TABLE_Y } from "./scene-config";
+import { StageLandscape } from "./stage-landscape";
 import { StageWater } from "./stage-water";
 import type { SceneTheme } from "./types";
 
@@ -18,62 +19,6 @@ import type { SceneTheme } from "./types";
 //
 const STAGE_RADIUS = 4000;
 export const STAGE_SHADOW_Y = PLINTH_BOTTOM_Y - 11;
-const DRAIN_HALF_ANGLE = 0.055;
-const WALL_ARCS = [
-  [0, DRAIN_ANGLES[0] - DRAIN_HALF_ANGLE],
-  [DRAIN_ANGLES[0] + DRAIN_HALF_ANGLE, DRAIN_ANGLES[1] - DRAIN_HALF_ANGLE],
-  [DRAIN_ANGLES[1] + DRAIN_HALF_ANGLE, Math.PI * 2],
-] as const;
-// RingGeometry starts at +X; CylinderGeometry starts at +Z. Both arc sets
-// therefore describe the same two radial openings in world coordinates.
-const DECK_DRAIN_ANGLES = DRAIN_ANGLES.map((angle) => (angle - Math.PI / 2 + Math.PI * 2) % (Math.PI * 2)).sort((a, b) => a - b);
-const DECK_ARCS = [
-  [0, DECK_DRAIN_ANGLES[0] - DRAIN_HALF_ANGLE],
-  [DECK_DRAIN_ANGLES[0] + DRAIN_HALF_ANGLE, DECK_DRAIN_ANGLES[1] - DRAIN_HALF_ANGLE],
-  [DECK_DRAIN_ANGLES[1] + DRAIN_HALF_ANGLE, Math.PI * 2],
-] as const;
-
-const SHRUB_POSITIONS: readonly [number, number, number][] = [
-  [-480, -180, 18], [-500, 20, 21], [-430, 285, 16],
-  [430, -285, 20], [500, -20, 19], [480, 180, 17],
-  [-230, 470, 15], [230, 470, 18], [-230, -470, 16], [230, -470, 17],
-];
-const PEBBLE_ANGLES = [-168, -125, -80, -36, 12, 54, 103, 147] as const;
-const TREE_POSITIONS: readonly [number, number][] = [[-360, -370], [370, -360], [430, 295]];
-
-function Shrub({ x, z, size, night }: { x: number; z: number; size: number; night: boolean }) {
-  return (
-    <group position={[x, TABLE_Y, z]}>
-      <mesh position={[0, size * 0.42, 0]} castShadow={false}>
-        <icosahedronGeometry args={[size, 0]} />
-        <meshStandardMaterial color={night ? "#647c77" : "#80a775"} flatShading roughness={1} />
-      </mesh>
-      <mesh position={[size * 0.62, size * 0.29, size * 0.2]}>
-        <icosahedronGeometry args={[size * 0.67, 0]} />
-        <meshStandardMaterial color={night ? "#4e6967" : "#6d956c"} flatShading roughness={1} />
-      </mesh>
-    </group>
-  );
-}
-
-function MiniatureTree({ x, z, night }: { x: number; z: number; night: boolean }) {
-  return (
-    <group position={[x, TABLE_Y, z]}>
-      <mesh position={[0, 20, 0]}>
-        <cylinderGeometry args={[4, 5, 40, 6]} />
-        <meshStandardMaterial color={night ? "#594e49" : "#98785d"} roughness={1} />
-      </mesh>
-      <mesh position={[0, 49, 0]}>
-        <coneGeometry args={[22, 51, 7]} />
-        <meshStandardMaterial color={night ? "#405f5e" : "#78aa80"} flatShading roughness={1} />
-      </mesh>
-      <mesh position={[0, 68, 0]}>
-        <coneGeometry args={[15, 39, 7]} />
-        <meshStandardMaterial color={night ? "#507070" : "#91bd90"} flatShading roughness={1} />
-      </mesh>
-    </group>
-  );
-}
 
 /** Builds a tiling greyscale grain map. Grey-only on purpose: the surface takes
  *  its colour from `material.color`, so the same map survives a theme switch and
@@ -239,30 +184,7 @@ export function StageSurroundings({ theme, reducedMotion }: { theme: SceneTheme;
           <cylinderGeometry args={[GARDEN_RADIUS + 38, GARDEN_RADIUS + 41, 10, 48]} />
           <meshStandardMaterial color={night ? "#303f47" : "#b4aa93"} roughness={1} flatShading />
         </mesh>
-        {WALL_ARCS.map(([start, end]) => (
-          <mesh key={start} position={[0, (TABLE_Y + PLINTH_BOTTOM_Y) / 2, 0]} receiveShadow>
-            <cylinderGeometry args={[GARDEN_RADIUS, GARDEN_RADIUS + 8, TABLE_Y - PLINTH_BOTTOM_Y, 48, 1, true, start, end - start]} />
-            <meshStandardMaterial color={night ? "#526063" : "#c7baa3"} roughness={1} flatShading side={THREE.DoubleSide} />
-          </mesh>
-        ))}
-        {DECK_ARCS.map(([start, end]) => (
-          <group key={start}>
-            <mesh position={[0, TABLE_Y + 0.3, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
-              <ringGeometry args={[POND_RADIUS, GARDEN_RADIUS, 64, 1, start, end - start]} />
-              <meshStandardMaterial color={night ? "#586966" : "#c6cbb0"} roughness={1} flatShading />
-            </mesh>
-            <mesh position={[0, TABLE_Y + 0.8, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-              <ringGeometry args={[455, GARDEN_RADIUS - 12, 64, 1, start, end - start]} />
-              <meshStandardMaterial color={night ? "#617a6c" : "#97ae7e"} roughness={1} flatShading />
-            </mesh>
-          </group>
-        ))}
-        {WALL_ARCS.map(([start, end]) => (
-          <mesh key={start} position={[0, (TABLE_Y + POND_Y) / 2, 0]}>
-            <cylinderGeometry args={[POND_RADIUS, POND_RADIUS - 12, TABLE_Y - POND_Y, 48, 1, true, start, end - start]} />
-            <meshStandardMaterial color={night ? "#66736f" : "#adac91"} roughness={1} flatShading side={THREE.DoubleSide} />
-          </mesh>
-        ))}
+        <StageLandscape theme={theme} />
         <mesh position={[0, (TABLE_Y + POND_Y) / 2, 0]}>
           <cylinderGeometry args={[55, 67, TABLE_Y - POND_Y, 16]} />
           <meshStandardMaterial color={night ? "#6a746b" : "#c5bea3"} roughness={1} flatShading />
@@ -272,21 +194,6 @@ export function StageSurroundings({ theme, reducedMotion }: { theme: SceneTheme;
           <meshStandardMaterial color={night ? "#7d8474" : "#d4ceb5"} roughness={1} />
         </mesh>
         <StageWater theme={theme} reducedMotion={reducedMotion} />
-        {SHRUB_POSITIONS.map(([x, z, size]) => (
-          <Shrub key={`${x}:${z}`} x={x} z={z} size={size} night={night} />
-        ))}
-        {TREE_POSITIONS.map(([x, z]) => (
-          <MiniatureTree key={`${x}:${z}`} x={x} z={z} night={night} />
-        ))}
-        {PEBBLE_ANGLES.map((degrees) => {
-          const radians = degrees * Math.PI / 180;
-          return (
-            <mesh key={degrees} position={[Math.sin(radians) * 514, TABLE_Y + 1.1, Math.cos(radians) * 514]}>
-              <cylinderGeometry args={[8, 10, 2, 6]} />
-              <meshStandardMaterial color={night ? "#89928e" : "#f8efe0"} roughness={1} />
-            </mesh>
-          );
-        })}
         {/* The lamp is outside the rail and illuminates only a small garden
             patch; it never stands in the source/sample/detector corridor. */}
         <group position={[-510, TABLE_Y, -140]}>

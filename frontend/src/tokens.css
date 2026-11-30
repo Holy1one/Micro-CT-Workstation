@@ -158,6 +158,9 @@
   /* Smooth studio colour with fine surface relief and a quiet backdrop. */
   --stageTable:  #E8ECF1;
   --stageWall:   #F5F7FA;
+  --stageRock:   #b8a68c;
+  --stageGrass:  #819b67;
+  --stageStone:  #c9c1ad;
   --stageGlow:   0.65;
   --waterDeep:  #246576;
   --waterShallow: #80B9B5;
@@ -369,6 +372,9 @@
   --sceneLine:   #2E3A47;
   --stageTable:  #363F4D;
   --stageWall:   #303845;
+  --stageRock:   #697378;
+  --stageGrass:  #607e70;
+  --stageStone:  #869090;
   --waterDeep:  #15394E;
   --waterShallow: #467F92;
   --waterFoam:  #A7CDD9;

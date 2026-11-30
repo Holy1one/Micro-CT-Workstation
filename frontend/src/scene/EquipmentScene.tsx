@@ -6,7 +6,7 @@
 
 import { Line, RoundedBox } from "@react-three/drei";
 import { useFrame, useThree } from "@react-three/fiber";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { FeedbackAngle } from "./angle-feedback";
 import * as THREE from "three";
 import {
@@ -16,10 +16,11 @@ import {
   RING_TRACK,
   SAMPLE,
   SOURCE,
-  TURNTABLE,
   trackContactPose,
 } from "./scene-config";
 import { StageSurroundings, STAGE_SHADOW_Y } from "./stage-surroundings";
+import { CarriageDetails, PLATTER_FACE_Y, SamplePlatter, TrackDetails, TurntablePedestal } from "./stage-mechanics";
+import { InstanceBatch } from "./scene-geometry";
 import type { SceneTheme, SceneViewModel } from "./types";
 
 // Optical axis: light grey, and deliberately kept out of the theme tokens so it
@@ -47,6 +48,8 @@ const WINDOW_DEPTH = 0.6;
 const SOURCE_FRONT_Z = SOURCE.bodyCenter[2] + SOURCE.bodySize[2] / 2;
 const SOURCE_FLANGE_FRONT_Z = SOURCE_FRONT_Z + FLANGE_DEPTH - 1;
 const SOURCE_PORT_Z = SOURCE_FLANGE_FRONT_Z + NOSEPIECE_LENGTH + WINDOW_DEPTH;
+const housingBoltHead = new THREE.CylinderGeometry(5.6, 5.6, 3, 10);
+const housingBoltSocket = new THREE.CylinderGeometry(3.2, 3.2, 1.2, 6);
 
 // Cone geometry: the beam starts just inside the exit port - anchored back at
 // the focal spot it spent its first 80 units buried in the brass and emerged
@@ -282,24 +285,25 @@ function SourceAssembly({ theme }: { theme: SceneTheme }) {
   const steel = { color: theme.sceneLine, roughness: 0.32, metalness: 0.5 };
   const ceramic = { color: "#ddd7c6", roughness: 0.52, metalness: 0.04 };
 
-  const lidBoltPositions: [number, number, number][] = [
-    [-54, lidTop + 0.2, bodyZ - 72],
-    [54, lidTop + 0.2, bodyZ - 72],
-    [-54, lidTop + 0.2, bodyZ + 72],
-    [54, lidTop + 0.2, bodyZ + 72],
-  ];
-  const faceBoltPositions: [number, number, number][] = [
-    [-54, axisY - 16, frontZ + 1.4],
-    [54, axisY - 16, frontZ + 1.4],
-    [-54, axisY + 16, frontZ + 1.4],
-    [54, axisY + 16, frontZ + 1.4],
-  ];
-  const flangeBoltPositions: [number, number, number][] = [
-    [-32, axisY - 12, flangeFrontZ + 0.4],
-    [32, axisY - 12, flangeFrontZ + 0.4],
-    [-32, axisY + 12, flangeFrontZ + 0.4],
-    [32, axisY + 12, flangeFrontZ + 0.4],
-  ];
+  const { boltPoses, socketPoses } = useMemo(() => {
+    const lidPositions = [-54, 54].flatMap(x =>
+      [-72, 72].map(z => [x, lidTop + 0.2, bodyZ + z] as const));
+    const facePositions = [
+      { halfWidth: 54, halfHeight: 16, z: frontZ + 1.4 },
+      { halfWidth: 32, halfHeight: 12, z: flangeFrontZ + 0.4 },
+    ].flatMap(({ halfWidth, halfHeight, z }) => [-halfWidth, halfWidth].flatMap(x =>
+      [-halfHeight, halfHeight].map(y => [x, axisY + y, z] as const)));
+    return {
+      boltPoses: [
+        ...lidPositions.map(position => ({ position })),
+        ...facePositions.map(position => ({ position, pitch: Math.PI / 2 })),
+      ],
+      socketPoses: [
+        ...lidPositions.map(([x, y, z]) => ({ position: [x, y + 1.7, z] as const })),
+        ...facePositions.map(([x, y, z]) => ({ position: [x, y, z + 1.7] as const, pitch: Math.PI / 2 })),
+      ],
+    };
+  }, [axisY, bodyZ, flangeFrontZ, frontZ, lidTop]);
 
   // Radiation trefoil on all five housing faces except the beam exit, each one
   // the largest disc that still stays on its panel and clears everything else:
@@ -347,20 +351,6 @@ function SourceAssembly({ theme }: { theme: SceneTheme }) {
     },
   ];
 
-  /** Socket-head cap screw; `axis` orients the head along the fastener normal. */
-  const bolt = (position: [number, number, number], axis: "y" | "z", key: string) => (
-    <group key={key} position={position} rotation={axis === "z" ? [Math.PI / 2, 0, 0] : [0, 0, 0]}>
-      <mesh>
-        <cylinderGeometry args={[5.6, 5.6, 3, 18]} />
-        <meshStandardMaterial {...steel} />
-      </mesh>
-      <mesh position={[0, 1.7, 0]}>
-        <cylinderGeometry args={[3.2, 3.2, 1.2, 18]} />
-        <meshStandardMaterial {...darkPart} />
-      </mesh>
-    </group>
-  );
-
   return (
     <group>
       {/* bead-blasted aluminium housing */}
@@ -372,7 +362,10 @@ function SourceAssembly({ theme }: { theme: SceneTheme }) {
       <RoundedBox args={[126, 9, 166]} radius={3} smoothness={3} position={[bodyX, bodyTop + 4.2, bodyZ]}>
         <meshStandardMaterial {...aluPlate} />
       </RoundedBox>
-      {lidBoltPositions.map((position, index) => bolt(position, "y", `lid-${index}`))}
+      <group userData={{ excludeFromFit: true }}>
+        <InstanceBatch geometry={housingBoltHead} poses={boltPoses} {...steel} />
+        <InstanceBatch geometry={housingBoltSocket} poses={socketPoses} {...darkPart} />
+      </group>
 
       {/* axial cooling fan sunk into the lid opening */}
       <mesh position={[bodyX, lidTop + 0.9, bodyZ]}>
@@ -420,9 +413,6 @@ function SourceAssembly({ theme }: { theme: SceneTheme }) {
         </mesh>
       ))}
 
-      {/* housing face bolts framing the nosepiece */}
-      {faceBoltPositions.map((position, index) => bolt(position, "z", `face-${index}`))}
-
       {/* brass mounting flange: height matches the housing and sits on the
           optical axis, so it drops flush onto the housing front face */}
       <RoundedBox
@@ -433,7 +423,6 @@ function SourceAssembly({ theme }: { theme: SceneTheme }) {
       >
         <meshStandardMaterial {...brass} />
       </RoundedBox>
-      {flangeBoltPositions.map((position, index) => bolt(position, "z", `flange-${index}`))}
 
       {/* brass barrel: a plain cylinder that holds its full radius right up to
           the shoulder, as on the reference hardware */}
@@ -949,7 +938,7 @@ function AnnularSolid({ inner, outer, bottom, top, color }: {
   );
 }
 
-function RingTrack() {
+function RingTrack({ theme }: { theme: SceneTheme }) {
   const [scaleTexture] = useMemo(() => {
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = 2048;
@@ -1000,6 +989,7 @@ function RingTrack() {
           <meshStandardMaterial color="#56716d" roughness={0.52} metalness={0.24} />
         </mesh>
       ))}
+      <TrackDetails theme={theme} />
     </group>
   );
 }
@@ -1069,7 +1059,7 @@ function ScissorLift({ side }: { side: "source" | "camera" }) {
   );
 }
 
-function RailCarriage({ side }: { side: "source" | "camera" }) {
+function RailCarriage({ side, theme }: { side: "source" | "camera"; theme: SceneTheme }) {
   const c = CARRIAGE;
   const mount = c.mounts[side];
   const plateBottom = c.lift[side].baseTopY - c.lift.plateThickness;
@@ -1080,6 +1070,7 @@ function RailCarriage({ side }: { side: "source" | "camera" }) {
   return (
     <group name={`${side}-rail-carriage`}>
       <ScissorLift side={side} />
+      <CarriageDetails side={side} theme={theme} />
       {guideRadii.flatMap((radius) => [-c.guideHalfSpacing, c.guideHalfSpacing].map((offset) => {
         const pose = trackContactPose(radius, offset);
         return (
@@ -1142,7 +1133,7 @@ function MountedEquipment({ side, theme }: { side: "source" | "camera"; theme: S
   return (
     <group name={`${side}-track-mount`} rotation={[0, source ? Math.PI : 0, 0]}>
       <group position={[0, 0, RING_TRACK.radius]}>
-        <RailCarriage side={side} />
+        <RailCarriage side={side} theme={theme} />
         {source ? (
           <group rotation={[0, Math.PI, 0]} position={[0, 0, -RING_TRACK.radius]}>
             <SourceAssembly theme={theme} />
@@ -1157,71 +1148,55 @@ function MountedEquipment({ side, theme }: { side: "source" | "camera"; theme: S
   );
 }
 
-function TurntableAndSample({ view, status, reducedMotion, theme }: {
+function TurntableAndSample({ view, status, reducedMotion, theme, sampleYaw }: {
   view: SceneViewModel;
   status: { state: string; detail: string };
   reducedMotion: boolean;
   theme: SceneTheme;
+  sampleYaw: RefObject<number>;
 }) {
   const movingGroup = useRef<THREE.Group>(null);
-  const motion = useRef(new FeedbackAngle());
+  const [motion] = useState(() => new FeedbackAngle());
   const { invalidate, gl } = useThree();
   const applyRotation = (now: number): void => {
     if (!movingGroup.current) return;
-    movingGroup.current.rotation.y = -motion.current.value(now) * Math.PI / 180;
+    const angle = motion.value(now);
+    sampleYaw.current = -angle * Math.PI / 180;
+    movingGroup.current.rotation.y = sampleYaw.current;
     // Read-only renderer diagnostics expose the actual model transform for QA.
-    gl.domElement.dataset.turntableAngle = String(-movingGroup.current.rotation.y * 180 / Math.PI);
+    gl.domElement.dataset.turntableAngle = String(angle);
     gl.domElement.dataset.turntableFeedbackAngle = String(view.angleDeg);
     gl.domElement.dataset.turntableRenderedAt = String(now);
     gl.domElement.dataset.turntableFeedbackKnown = String(view.feedbackValid);
   };
   useEffect(() => {
     const now = performance.now();
-    motion.current.accept({
+    motion.accept({
       id: view.feedbackId, taskId: view.taskId, angleDeg: view.angleDeg,
       direction: view.rotationDirection, valid: view.feedbackValid,
       running: view.dataState === "scanning" && status.state !== "Stopping",
     }, now, reducedMotion);
     applyRotation(now);
     invalidate();
-  }, [view.feedbackId, view.taskId, view.angleDeg, view.rotationDirection, view.feedbackValid, view.dataState, status.state, reducedMotion, invalidate]);
+  }, [view.feedbackId, view.taskId, view.angleDeg, view.rotationDirection, view.feedbackValid, view.dataState, status.state, reducedMotion, invalidate, motion]);
   useFrame(() => {
     const now = performance.now();
     applyRotation(now);
-    if (motion.current.animating(now)) invalidate();
-  });
-  const markerPosition = useMemo<readonly [number, number, number]>(
-    () => [0, TURNTABLE.platterY + TURNTABLE.platterHeight / 2 + 1.4, TURNTABLE.platterRadius - 7],
-    [],
-  );
+    if (motion.animating(now)) invalidate();
+  }, -0.5);
   return (
     <group>
-      <mesh position={[0, TURNTABLE.baseY, 0]}>
-        <cylinderGeometry args={[TURNTABLE.baseRadius, TURNTABLE.baseRadius, TURNTABLE.baseHeight, 48]} />
-        <meshStandardMaterial color="#8eaaa5" roughness={0.55} metalness={0.2} />
-      </mesh>
+      <TurntablePedestal theme={theme} />
       <group ref={movingGroup} name="feedback-turntable">
-        <mesh position={[0, (TURNTABLE.baseY + TURNTABLE.baseHeight / 2 + TURNTABLE.platterY - TURNTABLE.platterHeight / 2) / 2, 0]}>
-          <cylinderGeometry args={[TURNTABLE.spindleRadius, TURNTABLE.spindleRadius, TURNTABLE.platterY - TURNTABLE.platterHeight / 2 - TURNTABLE.baseY - TURNTABLE.baseHeight / 2, 48]} />
-          <meshStandardMaterial color="#b8bdc1" roughness={0.3} metalness={0.5} />
-        </mesh>
-        <mesh position={[0, TURNTABLE.platterY, 0]}>
-          <cylinderGeometry args={[TURNTABLE.platterRadius, TURNTABLE.platterRadius, TURNTABLE.platterHeight, 64]} />
-          {/* No environment map is bound, and a near-mirror face without one
-              takes its colour straight from whatever light hits it - at 0.75
-              metalness the blue fill used to paint half the platter. Mid
-              metalness plus a coarser surface keeps the satin look without the
-              cast. */}
-          <meshStandardMaterial color="#f2e9d7" roughness={0.58} metalness={0.16} />
-        </mesh>
-        <mesh position={markerPosition} rotation={[-Math.PI / 2, 0, 0]}>
-          <circleGeometry args={[4.2, 20]} />
+        <SamplePlatter theme={theme} />
+        <mesh position={[0, PLATTER_FACE_Y + 0.13, 35]} rotation={[-Math.PI / 2, 0, 0]}>
+          <circleGeometry args={[3.6, 20]} />
           <meshBasicMaterial color={theme.accent} />
         </mesh>
         {/* Sample: one earbud standing on the platter, centred on the rotation
             axis so it turns in place under the beam. The platter face is the
             bud's y = 0, hence the platter offset below. */}
-        <group position={[0, TURNTABLE.platterY + TURNTABLE.platterHeight / 2, 0]}>
+        <group position={[0, PLATTER_FACE_Y, 0]}>
           <AirPod position={[0, 0, 0]} rotationDeg={25} />
         </group>
       </group>
@@ -1229,11 +1204,13 @@ function TurntableAndSample({ view, status, reducedMotion, theme }: {
   );
 }
 
-export function EquipmentScene({ view, status, reducedMotion, theme }: {
+export function EquipmentScene({ view, status, reducedMotion, theme, sampleYaw, surroundings }: {
   view: SceneViewModel;
   status: { state: string; detail: string };
   reducedMotion: boolean;
   theme: SceneTheme;
+  sampleYaw: RefObject<number>;
+  surroundings: RefObject<THREE.Group | null>;
 }) {
   // Light colours are fixed rather than taken from the theme tokens. The light
   // theme's tokens are near-white so they happen to work, but the dark theme's
@@ -1328,10 +1305,12 @@ export function EquipmentScene({ view, status, reducedMotion, theme }: {
         </>
       )}
       {/* The room first, so the shells of the beam composite over it. */}
-      <StageSurroundings theme={theme} reducedMotion={reducedMotion} />
-      <RingTrack />
+      <group ref={surroundings} name="stage-surroundings">
+        <StageSurroundings theme={theme} reducedMotion={reducedMotion} />
+      </group>
+      <RingTrack theme={theme} />
       <MountedEquipment side="source" theme={surfaces} />
-      <TurntableAndSample view={view} status={status} reducedMotion={reducedMotion} theme={surfaces} />
+      <TurntableAndSample view={view} status={status} reducedMotion={reducedMotion} theme={surfaces} sampleYaw={sampleYaw} />
       <MountedEquipment side="camera" theme={surfaces} />
       <Beam view={view} theme={theme} />
       {/* optical axis as a long-dashed light grey rule - a construction line

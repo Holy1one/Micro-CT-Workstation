@@ -6,6 +6,7 @@
 
 export type SceneThemeName = "light" | "dark";
 export type ViewPreset = "iso" | "front" | "top";
+export type ViewLock = "equipment" | "sample";
 export type SceneFallbackReason = "webgl-unavailable" | "context-lost";
 
 export interface SceneViewModel {
@@ -32,6 +33,9 @@ export interface SceneTheme {
   chassis: string;
   stageTable: string;
   stageWall: string;
+  stageRock: string;
+  stageGrass: string;
+  stageStone: string;
   stageGlow: number;
   water: {
     deep: string;
