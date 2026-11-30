@@ -8,7 +8,7 @@ default-members = ["ct-engine"]
 resolver = "2"
 
 [workspace.package]
-version = "0.9.84"
+version = "0.9.85"
 edition = "2021"
 license = "MIT"
 
