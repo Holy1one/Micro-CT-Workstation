@@ -163,6 +163,8 @@ pub enum NanoError {
     NotConnected,
     Busy,
     NoDevice,
+    PortOpenFailed(Vec<String>),
+    HandshakeFailed(Vec<String>),
     Ambiguous(Vec<String>),
     Transport(String),
     Timeout(String),
@@ -177,6 +179,8 @@ impl fmt::Display for NanoError {
             Self::NotConnected => write!(formatter, "Nano is not connected"),
             Self::Busy => write!(formatter, "Nano adapter already has an active session"),
             Self::NoDevice => write!(formatter, "no compatible RTS9060 Nano was found"),
+            Self::PortOpenFailed(errors) => write!(formatter, "NANO_PORT_OPEN_FAILED: {}", errors.join("; ")),
+            Self::HandshakeFailed(errors) => write!(formatter, "NANO_HANDSHAKE_FAILED: {}", errors.join("; ")),
             Self::Ambiguous(ports) => write!(
                 formatter,
                 "multiple compatible RTS9060 Nano devices were found: {}",
@@ -204,11 +208,10 @@ struct SerialLineTransport {
 }
 
 impl SerialLineTransport {
-    fn open(port_name: &str) -> Result<Self, NanoError> {
+    fn open(port_name: &str) -> Result<Self, serialport::Error> {
         let port = serialport::new(port_name, BAUD_RATE)
             .timeout(Duration::from_millis(50))
-            .open()
-            .map_err(|error| NanoError::Transport(error.to_string()))?;
+            .open()?;
         Ok(Self {
             port,
             receive_buffer: Vec::with_capacity(128),
@@ -351,6 +354,16 @@ impl NanoAdapter {
     }
 
     pub fn discover_and_connect(&mut self) -> Result<NanoIdentity, NanoError> {
+        self.connect_ports(serialport::available_ports, |name| {
+            SerialLineTransport::open(name).map(|transport| Box::new(transport) as Box<dyn LineTransport>)
+        })
+    }
+
+    fn connect_ports(
+        &mut self,
+        enumerate: impl FnOnce() -> serialport::Result<Vec<SerialPortInfo>>,
+        mut open: impl FnMut(&str) -> serialport::Result<Box<dyn LineTransport>>,
+    ) -> Result<NanoIdentity, NanoError> {
         if self.session.is_some() {
             return Err(NanoError::Busy);
         }
@@ -358,32 +371,41 @@ impl NanoAdapter {
             health.state = NanoConnectionState::Discovering;
             health.last_error = None;
         });
-        let mut ports = serialport::available_ports()
+        let mut ports = enumerate()
             .map_err(|error| NanoError::Transport(error.to_string()))?;
         ports.retain(is_ch340);
         ports.sort_by(|left, right| left.port_name.cmp(&right.port_name));
         let mut matches = Vec::new();
         let mut rejected = Vec::new();
+        let mut opened = false;
         for port in ports {
-            match SerialLineTransport::open(&port.port_name).and_then(|transport| {
-                Self::probe_transport(port.port_name.clone(), Box::new(transport))
-            }) {
+            let transport = match open(&port.port_name) {
+                Ok(transport) => transport,
+                Err(error) => {
+                    rejected.push(format!("{}: open failed: {error}", port.port_name));
+                    continue;
+                }
+            };
+            opened = true;
+            match Self::probe_transport(port.port_name.clone(), transport) {
                 Ok(candidate) => matches.push(candidate),
                 Err(error) => rejected.push(format!("{}: {error}", port.port_name)),
             }
         }
         match matches.len() {
             0 => {
-                let detail = if rejected.is_empty() {
-                    "no serial ports were enumerated".into()
+                let error = if rejected.is_empty() {
+                    NanoError::NoDevice
+                } else if opened {
+                    NanoError::HandshakeFailed(rejected)
                 } else {
-                    rejected.join("; ")
+                    NanoError::PortOpenFailed(rejected)
                 };
                 set_health(&self.health, |health| {
                     health.state = NanoConnectionState::Disconnected;
-                    health.last_error = Some(detail);
+                    health.last_error = Some(error.to_string());
                 });
-                Err(NanoError::NoDevice)
+                Err(error)
             }
             1 => {
                 let (port, identity, transport) = matches.pop().expect("one match");
@@ -1805,6 +1827,77 @@ pub(crate) mod tests {
             .unwrap_err();
         assert!(matches!(error, NanoError::Identity(_)));
         assert_eq!(adapter.health().state, NanoConnectionState::Disconnected);
+    }
+
+    fn ch340_port() -> SerialPortInfo {
+        SerialPortInfo {
+            port_name: "COM8".into(),
+            port_type: SerialPortType::UsbPort(serialport::UsbPortInfo {
+                vid: 0x1A86,
+                pid: 0x7523,
+                serial_number: None,
+                manufacturer: None,
+                product: None,
+            }),
+        }
+    }
+
+    #[test]
+    fn discovery_accepts_ch340_and_the_reported_controller_identity() {
+        let state = Arc::new(Mutex::new(FakeState {
+            card_firmware: true,
+            restore_supported: true,
+            ..FakeState::default()
+        }));
+        let mut adapter = NanoAdapter::new();
+        let identity = adapter
+            .connect_ports(|| Ok(vec![ch340_port()]), |port| {
+                assert_eq!(port, "COM8");
+                Ok(Box::new(FakeTransport::new(state.clone())))
+            })
+            .unwrap();
+        let reported = parse_identity(
+            "INFO 12 DEVICE=RTS9060_NANO VERSION=2.3.0 PROTOCOL=2 BUILD=20261127 BUZZER=1 CAPS=HEARTBEAT_ACK,XRAY_WARNING,RESTORE_REFERENCE,MOVE_SETTLE_150MS,MOVE_RAMP_4MS",
+            Some(12),
+        )
+        .unwrap();
+        reported.require_supported().unwrap();
+        assert_eq!(identity.version, reported.version);
+        assert_eq!(identity.build, reported.build);
+        assert!(identity.advertises_move_settle_150ms());
+        assert_eq!(adapter.status().unwrap().state, "LOCKED");
+        assert_eq!(adapter.health().state, NanoConnectionState::Connected);
+    }
+
+    #[test]
+    fn discovery_distinguishes_access_denied_from_no_ch340_candidate() {
+        let mut adapter = NanoAdapter::new();
+        let error = adapter.connect_ports(|| Ok(vec![ch340_port()]), |_| {
+            // serialport on Windows uses NoDevice for ERROR_ACCESS_DENIED.
+            Err(serialport::Error::new(serialport::ErrorKind::NoDevice, "Access is denied."))
+        }).unwrap_err();
+        assert!(matches!(error, NanoError::PortOpenFailed(_)));
+        assert_eq!(error.to_string(), "NANO_PORT_OPEN_FAILED: COM8: open failed: Access is denied.");
+        assert_eq!(adapter.health().last_error.as_deref(), Some(error.to_string().as_str()));
+        assert_eq!(adapter.health().state, NanoConnectionState::Disconnected);
+
+        let unknown = SerialPortInfo { port_type: SerialPortType::Unknown, ..ch340_port() };
+        let error = adapter.connect_ports(|| Ok(vec![unknown]), |_| panic!("excluded port must not be opened")).unwrap_err();
+        assert!(matches!(error, NanoError::NoDevice));
+    }
+
+    #[test]
+    fn discovery_preserves_a_rejected_controller_identity() {
+        let state = Arc::new(Mutex::new(FakeState { wrong_device: true, ..FakeState::default() }));
+        let mut adapter = NanoAdapter::new();
+        let error = adapter.connect_ports(|| Ok(vec![ch340_port()]), |_| {
+            Ok(Box::new(FakeTransport::new(state.clone())))
+        }).unwrap_err();
+        assert!(matches!(error, NanoError::HandshakeFailed(_)));
+        assert_eq!(error.to_string(),
+            "NANO_HANDSHAKE_FAILED: COM8: identity error: unexpected device OTHER_DEVICE; expected RTS9060_NANO");
+        assert_eq!(adapter.health().state, NanoConnectionState::Disconnected);
+        assert!(adapter.session.is_none());
     }
 
     #[test]

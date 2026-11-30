@@ -1692,6 +1692,32 @@ mod tests{
     }
 
     #[test]
+    fn turntable_connection_completes_with_unknown_xray_even_in_fault() {
+        for fault in [false, true] {
+            let mut engine = Engine::new(false);
+            if fault {
+                engine.phase = Phase::Fault;
+                engine.fault_latched = true;
+            }
+            let (nano, events) = crate::devices::turntable::test_delayed_stop_nano();
+            engine.test_connections.nano = Some(Arc::new(move || Ok(nano.clone())));
+            engine.command("turntable_connect", json!({})).unwrap();
+            let connect = engine.operations.last_id.clone().unwrap();
+            pump(&mut engine);
+            let snapshot = engine.snapshot();
+            assert_eq!(snapshot["deviceControls"]["turntable"]["connected"], true);
+            assert_eq!(snapshot["workstation"]["xray"]["beamState"], "unknown");
+            assert_eq!(engine.fault_latched, fault);
+            assert_eq!(engine.operations.history.iter().find(|op| op.operation_id == connect).unwrap().status, "completed");
+            let expected = if fault { "FAULT_RECOVERY_REQUIRED" } else { "XRAY_NOT_CONNECTED" };
+            assert_eq!(engine.command("xray_toggle", json!({})), Err(expected));
+            assert!(events.lock().unwrap().iter().filter(|event| event.starts_with("TX "))
+                .all(|event| ["TX PING ", "TX INFO ", "TX HEARTBEAT ", "TX STATUS "].iter()
+                    .any(|prefix| event.starts_with(prefix))));
+        }
+    }
+
+    #[test]
     fn recovery_device_entry_points_preserve_maintenance_and_cleanup_locks(){
         let root=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.cache/tests/ct-engine").join(format!("{}-recovery-admission",chrono::Utc::now().timestamp_nanos_opt().unwrap()));
         let mut engine=Engine::new_with_storage(false,root.join("engine-data"));
@@ -1702,7 +1728,7 @@ mod tests{
             engine.maintenance_lock=maintenance;
             engine.manual_lock=if maintenance{None}else{Some("Cleanup unconfirmed".into())};
             let expected=if maintenance{"SOFTWARE_UPDATE_MAINTENANCE_LOCKED"}else{"DEVICE_CLEANUP_UNCONFIRMED"};
-            for command in ["preflight","home","restore_previous"]{
+            for command in ["preflight","home","restore_previous","turntable_connect"]{
                 assert_eq!(engine.command(command,json!({})),Err(expected),"public {command}");
                 assert_eq!(engine.device_command(command,json!({})).unwrap(),Err(expected),"domain {command}");
             }

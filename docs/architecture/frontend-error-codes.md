@@ -6,9 +6,9 @@
 
 ## 0. 范围与处理约定
 
-1. 引擎共 **130** 个错误码字符串，分为三类：
+1. 本目录收录 **132** 个错误码字符串，分为三类：
    - **125 个命令拒绝码**：从 `Engine::command`/`device_command`/`command_core` 返回 `&'static str`，写入 `Response.error_code`（`backend/ct-engine/src/lib.rs:422-470`），由 `backend/src-tauri/src/engine_client.rs` 渲染为 `ENGINE:<CODE>`。前端在 `engine_command`/`engine_snapshot` 的 rejection 文本里看到它们。
-   - **3 个仅 operation 失败串**：只出现在某个已受理操作的 `Operation.error`/`last_error`，**没有** `ENGINE:` 前缀，前端必须从 `operations[]` 读取。
+   - **5 个仅 operation 失败串**：只出现在某个已受理操作的 `Operation.error`/`last_error`，**没有** `ENGINE:` 前缀，前端必须从 `operations[]` 读取。
    - **2 个仅 `#[cfg(test)]` 编译**：生产二进制中不存在，前端永远不会收到；单列于第 11 节。
 2. **未知码必须原样显示**：前端不得把未在本目录或规范中出现的码归入成功、OFF、正常或安全；应显示原始码与引擎 `last_error` 文本，并记录到会话日志。本目录是枚举而非白名单——引擎新增码时前端仍应可用。
 3. **`ENGINE:` 前缀只说明来源层**，不说明严重度。是否置故障、是否加锁、是否隔离、是否可重试，一律按本目录的「fault/锁」列判断，不按前缀或 HTTP 式状态码推断。
@@ -22,16 +22,16 @@
 | G1 · 协议信封与请求合法性 | 9 | 9 | 0 | 0 |
 | G2 · 连接与占用/锁 | 18 | 18 | 0 | 0 |
 | G3 · 相机（连接 / 参数 / Live View / 拍摄 / 预设） | 37 | 37 | 0 | 0 |
-| G4 · 转台（Nano / HOME / 台架模式） | 10 | 10 | 0 | 0 |
+| G4 · 转台（Nano / HOME / 台架模式） | 12 | 10 | 2 | 0 |
 | G5 · 射线与联锁 | 17 | 17 | 0 | 0 |
 | G6 · 扫描准备与恢复 / 放弃 | 24 | 21 | 3 | 0 |
 | G7 · 重构 | 5 | 5 | 0 | 0 |
 | G8 · 软件更新与维护锁 | 5 | 5 | 0 | 0 |
 | G9 · 任务登记与持久化 | 3 | 3 | 0 | 0 |
 | G10 · 内部 / 测试专用（前端永不可见） | 2 | 0 | 0 | 2 |
-| **合计** | **130** | **125** | **3** | **2** |
+| **合计** | **132** | **125** | **5** | **2** |
 
-核对恒等式：命令拒绝 125 + 仅 operation 3 + 仅测试 2 = **130**；分组小计 9 + 18 + 37 + 10 + 17 + 24 + 5 + 5 + 3 + 2 = **130**。
+核对恒等式：命令拒绝 125 + 仅 operation 5 + 仅测试 2 = **132**；分组小计 9 + 18 + 37 + 12 + 17 + 24 + 5 + 5 + 3 + 2 = **132**。
 
 前端呈现分类分布：`原样显示` 20、`可恢复重试` 19、`需恢复流程` 30、`需先修配置` 61。
 
@@ -147,7 +147,7 @@ device_value_rejection_error(error) =
 | `STALE_LIVE_VIEW_SESSION` | read/configure 的 `sessionId` 不是当前 active LV 会话（`device_controls.rs:483`） | A | 是 | 无 | 可恢复重试 | `device_controls.rs:483` |
 | `UNSUPPORTED_CAMERA_PROPERTIES` | `preset_load` 载入草稿前的整组属性校验失败（`device_controls.rs:721`） | A | 是 | 无 | 需先修配置 | `device_controls.rs:721` |
 
-## G4. 转台（Nano / HOME / 台架模式）（10）
+## G4. 转台（Nano / HOME / 台架模式）（12）
 
 转台命令要求 Nano 独立连接；普通运动只沿规定方向，HOME 是唯一保留固件内部有界反向退让的例外。
 
@@ -160,6 +160,8 @@ device_value_rejection_error(error) =
 | `INVALID_DEVICE` | `retry_device` 的 `device` 不是 turntable/camera/xray（`device_controls.rs:305`；`lib.rs:1465-1467`） | A | 是 | 无 | 原样显示 | `device_controls.rs:305、lib.rs:1467、lib.rs:1465` |
 | `INVALID_MOTION_ANGLE` | 角度非有限、越界、超过 3 位小数，或反向/整圈（`device_controls.rs:586-588`） | A | 是 | 无 | 需先修配置 | `device_controls.rs:586、device_controls.rs:588` |
 | `NANO_COMMUNICATION_FAILED` | Nano 串口通信失败或 XRAY_WARNING 关闭未被确认（`lib.rs:605-614,639`） | A | 是 | fault | 需恢复流程 | `lib.rs:639` |
+| `NANO_PORT_OPEN_FAILED` | 已枚举到 CH340 候选，但所有候选的串口打开或初始化均失败。保留端口及原始错误，提示检查占用和 Windows 串口访问。 | B | 是 | fault | 需先修配置 | `devices/turntable/nano.rs` 的 `connect_ports` |
+| `NANO_HANDSHAKE_FAILED` | 至少一个候选串口已打开，且所有候选最终均未通过探测。保留各端口的打开或握手失败详情。 | B | 是 | fault | 需先修配置 | `devices/turntable/nano.rs` 的 `connect_ports` |
 | `NANO_NOT_CONNECTED` | 需要 Nano 的命令在无适配器时提交（`device_controls.rs:223,279,567,584,612,651,683`；`lib.rs:1121,1187,1321,1956`） | A | 是 | 无 | 需先修配置 | `device_controls.rs:223、device_controls.rs:279、device_controls.rs:567 等 11 处` |
 | `NANO_STATUS_UNKNOWN` | 需要新鲜 Nano STATUS 时 health 中没有状态（`lib.rs:1957`） | A | 是 | 无 | 需恢复流程 | `lib.rs:1957` |
 | `PHYSICAL_ISOLATION_CONFIRMATION_REQUIRED` | 启用台架模式未显式确认射线物理隔离（`device_controls.rs:250`） | A | 是 | 无 | 需先修配置 | `device_controls.rs:250` |
@@ -286,4 +288,4 @@ device_value_rejection_error(error) =
 
 1. 用 `recount.mjs` 以与库存报告不同的解析逻辑重扫 `backend/ct-engine/src/**`、`backend/src-tauri/src/**`：收集所有无空白、含下划线的大写字面量，且出现在 `Err("…")`、`Err("…".into())`、`ok_or("…")`、`map_err(|_|"…")`、`error_code=Some("…".into())`、`error_code:Some("…".into())`、信封 `Some("…")` 选择链、以及 `=> "…",` 码表分支中；再按「`#[cfg(test)] mod tests` 之后」或「紧邻 `#[cfg(test)]` 属性」把站点划为测试站点。
 2. 只要一个码存在任何非 `Err_into` 的站点即为**命令拒绝码**；只有 `Err("…".into())` 站点的是**仅 operation 失败串**；只有测试站点的是**仅测试**。
-3. 本次重算结果与库存报告 `inventory.json.errorCodes` 的集合差为空：总数 130、命令拒绝 125、仅 operation 3、仅测试 2（见 `recount-mine.json` 与本 run 的 `result.json`）。
+3. 2026-10-07 的重算结果与当时的 `inventory.json.errorCodes` 一致，共 130 项（见 `recount-mine.json` 与该次运行的 `result.json`）。后续增加的两项 Nano 连接失败码在 `Display` 中产生，仅经 operation 结果传播。

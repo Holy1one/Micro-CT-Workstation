@@ -300,6 +300,8 @@ export const FAILURE_ADVICE: Record<string, FailureAdvice> = {
   HOME_REQUIRED: { action: "No valid HOME/Hall reference is established. With X-ray off (or in isolated bench mode), run HOME, then Preflight again.", group: "turntable" },
   NANO_STATUS_UNKNOWN: { action: "No fresh Nano STATUS is available. Read Status, reconnect the turntable if it stays unknown, then re-run HOME.", group: "turntable" },
   NANO_COMMUNICATION_FAILED: { action: "Serial communication with the Nano failed. Check the cable and port, reconnect the turntable, then re-run Preflight and HOME. X-ray output must be treated as off only after a confirmed readback.", group: "turntable" },
+  NANO_PORT_OPEN_FAILED: { action: "Close other apps using the serial port, including Arduino Serial Monitor or another Workstation instance. Check port access in Windows, then retry Connect.", group: "turntable" },
+  NANO_HANDSHAKE_FAILED: { action: "Check the reported port and handshake error. Verify the RTS9060 controller, USB cable and firmware identity, then retry Connect.", group: "turntable" },
   XRAY_OFF_UNCONFIRMED: { action: "Beam-off was not confirmed by readback, so the engine treats output as UNKNOWN. Do not treat the machine as safe. Re-read X-ray status and repeat OFF; if it stays unconfirmed, stop and inspect the source.", group: "xray" },
   XRAY_PREFLIGHT_FAILED: { action: "Interlock, temperature or setpoint health failed during Preflight. Inspect the panel readings, clear the condition, then re-run Preflight.", group: "xray" },
   XRAY_DISCONNECT_FAILED: { action: "OFF could not be re-confirmed while disconnecting. Treat output as UNKNOWN and re-verify at the source before any further action.", group: "xray" },
