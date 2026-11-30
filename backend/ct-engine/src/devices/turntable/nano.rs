@@ -162,7 +162,8 @@ impl Default for NanoHealth {
 pub enum NanoError {
     NotConnected,
     Busy,
-    NoDevice,
+    NoSerialDevice,
+    NoCompatiblePort(Vec<String>),
     PortOpenFailed(Vec<String>),
     HandshakeFailed(Vec<String>),
     Ambiguous(Vec<String>),
@@ -178,7 +179,15 @@ impl fmt::Display for NanoError {
         match self {
             Self::NotConnected => write!(formatter, "Nano is not connected"),
             Self::Busy => write!(formatter, "Nano adapter already has an active session"),
-            Self::NoDevice => write!(formatter, "no compatible RTS9060 Nano was found"),
+            Self::NoSerialDevice => write!(
+                formatter,
+                "NANO_NO_SERIAL_DEVICE: No USB serial port (such as CH340) detected. Check the USB data cable, USB port, and driver."
+            ),
+            Self::NoCompatiblePort(ports) => write!(
+                formatter,
+                "NANO_NO_COMPATIBLE_PORT: No enumerated port matches the RTS9060 Nano VID:PID allowlist. Observed ports: {}",
+                ports.join(", ")
+            ),
             Self::PortOpenFailed(errors) => write!(formatter, "NANO_PORT_OPEN_FAILED: {}", errors.join("; ")),
             Self::HandshakeFailed(errors) => write!(formatter, "NANO_HANDSHAKE_FAILED: {}", errors.join("; ")),
             Self::Ambiguous(ports) => write!(
@@ -373,12 +382,11 @@ impl NanoAdapter {
         });
         let mut ports = enumerate()
             .map_err(|error| NanoError::Transport(error.to_string()))?;
-        ports.retain(is_ch340);
         ports.sort_by(|left, right| left.port_name.cmp(&right.port_name));
         let mut matches = Vec::new();
         let mut rejected = Vec::new();
         let mut opened = false;
-        for port in ports {
+        for port in ports.iter().filter(|port| is_ch340(port)) {
             let transport = match open(&port.port_name) {
                 Ok(transport) => transport,
                 Err(error) => {
@@ -394,8 +402,17 @@ impl NanoAdapter {
         }
         match matches.len() {
             0 => {
-                let error = if rejected.is_empty() {
-                    NanoError::NoDevice
+                let error = if ports.is_empty() {
+                    NanoError::NoSerialDevice
+                } else if rejected.is_empty() {
+                    NanoError::NoCompatiblePort(
+                        ports.iter().map(|port| match &port.port_type {
+                            SerialPortType::UsbPort(usb) => {
+                                format!("{} ({:04X}:{:04X})", port.port_name, usb.vid, usb.pid)
+                            }
+                            _ => format!("{} (VID:PID unavailable)", port.port_name),
+                        }).collect()
+                    )
                 } else if opened {
                     NanoError::HandshakeFailed(rejected)
                 } else {
@@ -1870,7 +1887,37 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn discovery_distinguishes_access_denied_from_no_ch340_candidate() {
+    fn discovery_reports_no_serial_device_on_empty_enumeration() {
+        let mut adapter = NanoAdapter::new();
+        let error = adapter
+            .connect_ports(|| Ok(vec![]), |_| panic!("no port may be opened"))
+            .unwrap_err();
+        assert!(matches!(error, NanoError::NoSerialDevice));
+        assert!(error.to_string().starts_with("NANO_NO_SERIAL_DEVICE: "));
+        assert_eq!(adapter.health().last_error.as_deref(), Some(error.to_string().as_str()));
+        assert_eq!(adapter.health().state, NanoConnectionState::Disconnected);
+    }
+
+    #[test]
+    fn discovery_reports_observed_ports_outside_the_allowlist() {
+        let mut other_usb = ch340_port();
+        let SerialPortType::UsbPort(usb) = &mut other_usb.port_type else { unreachable!() };
+        usb.pid = 0xFFFF;
+        let unknown = SerialPortInfo { port_name: "COM3".into(), port_type: SerialPortType::Unknown };
+        let mut adapter = NanoAdapter::new();
+        let error = adapter
+            .connect_ports(|| Ok(vec![other_usb, unknown]), |_| panic!("excluded port must not be opened"))
+            .unwrap_err();
+        assert!(matches!(error, NanoError::NoCompatiblePort(_)));
+        let message = error.to_string();
+        assert!(message.starts_with("NANO_NO_COMPATIBLE_PORT: "));
+        assert!(message.ends_with("COM3 (VID:PID unavailable), COM8 (1A86:FFFF)"));
+        assert_eq!(adapter.health().last_error.as_deref(), Some(message.as_str()));
+        assert_eq!(adapter.health().state, NanoConnectionState::Disconnected);
+    }
+
+    #[test]
+    fn discovery_reports_access_denied_for_a_matching_port() {
         let mut adapter = NanoAdapter::new();
         let error = adapter.connect_ports(|| Ok(vec![ch340_port()]), |_| {
             // serialport on Windows uses NoDevice for ERROR_ACCESS_DENIED.
@@ -1880,10 +1927,6 @@ pub(crate) mod tests {
         assert_eq!(error.to_string(), "NANO_PORT_OPEN_FAILED: COM8: open failed: Access is denied.");
         assert_eq!(adapter.health().last_error.as_deref(), Some(error.to_string().as_str()));
         assert_eq!(adapter.health().state, NanoConnectionState::Disconnected);
-
-        let unknown = SerialPortInfo { port_type: SerialPortType::Unknown, ..ch340_port() };
-        let error = adapter.connect_ports(|| Ok(vec![unknown]), |_| panic!("excluded port must not be opened")).unwrap_err();
-        assert!(matches!(error, NanoError::NoDevice));
     }
 
     #[test]

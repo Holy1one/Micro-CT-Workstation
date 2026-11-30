@@ -21,7 +21,11 @@ export function TurntablePanel({ snapshot, pending, stale, run, onPreflight, onR
   const invalid = !angle.trim() || !Number.isFinite(number) || number < 0 || (kind === "relative" ? number <= 0 || number > 360 : number >= 360) || Math.abs(number * 1000 - Math.round(number * 1000)) > 1e-6;
   const act = (command: EngineCommand) => { setError(null); void run(command).catch(reason => setError(reason instanceof Error ? reason.message : String(reason))); };
   const errorCode = parseEngineCode(error);
-  const connectionAdvice = errorCode === "NANO_PORT_OPEN_FAILED" || errorCode === "NANO_HANDSHAKE_FAILED" ? failureAdvice(errorCode)?.action : null;
+  const connectionAdvice = errorCode === "NANO_NO_SERIAL_DEVICE"
+    ? "No USB serial port · Check data cable and driver"
+    : errorCode === "NANO_NO_COMPATIBLE_PORT" || errorCode === "NANO_PORT_OPEN_FAILED" || errorCode === "NANO_HANDSHAKE_FAILED"
+      ? failureAdvice(errorCode)?.action
+      : null;
   const footerReason = connectionReason || error || homeReason || motionReason;
   const footerText = localize((!connectionReason && connectionAdvice) || englishDisplayText(footerReason) || "Motion ready");
   const footerTitle = !connectionReason && connectionAdvice ? `${error}\n${footerText}` : localize(englishDisplayText(footerReason) || undefined);

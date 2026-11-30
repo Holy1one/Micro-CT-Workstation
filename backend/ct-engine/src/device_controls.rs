@@ -1733,6 +1733,29 @@ mod tests{
     }
 
     #[test]
+    fn turntable_connect_failure_receipts_preserve_diagnostics() {
+        for error in [
+            "NANO_NO_SERIAL_DEVICE: No USB serial port detected.",
+            "NANO_NO_COMPATIBLE_PORT: Observed ports: COM3 (1234:5678)",
+            "NANO_PORT_OPEN_FAILED: COM8: open failed: Access is denied.",
+            "NANO_HANDSHAKE_FAILED: COM8: identity error: unexpected device OTHER_DEVICE",
+        ] {
+            let mut engine = Engine::new(false);
+            engine.test_connections.nano = Some(Arc::new(move || Err(error.into())));
+            engine.command("turntable_connect", json!({})).unwrap();
+            let id = engine.operations.last_id.clone().unwrap();
+            pump(&mut engine);
+            let snapshot = engine.snapshot();
+            let receipt = snapshot["operations"].as_array().unwrap().iter()
+                .find(|operation| operation["operationId"] == id).unwrap();
+            assert_eq!(receipt["status"], "failed");
+            assert_eq!(receipt["error"], error);
+            assert_eq!(snapshot["deviceControls"]["turntable"]["connected"], false);
+            assert!(engine.fault_latched);
+        }
+    }
+
+    #[test]
     fn recovery_device_entry_points_preserve_maintenance_and_cleanup_locks(){
         let root=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.cache/tests/ct-engine").join(format!("{}-recovery-admission",chrono::Utc::now().timestamp_nanos_opt().unwrap()));
         let mut engine=Engine::new_with_storage(false,root.join("engine-data"));

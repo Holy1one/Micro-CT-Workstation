@@ -54,6 +54,8 @@ operator gesture
 
 命令是意图，不是事实。例如 `send_voltage`提交电压设定命令；设备的设定读回与实测输出分别保存，设定值不能冒充实测电压。UI 不得根据按钮点击自行宣布设备已完成动作。
 
+`turntable_connect` 的失败回执通过 `Operation.error` 保留原始错误：串口枚举成功但为空时报告 `NANO_NO_SERIAL_DEVICE`，有串口但均未匹配白名单时报告 `NANO_NO_COMPATIBLE_PORT` 并列出枚举端口，全部候选打开失败或打开后探测失败时分别沿用 `NANO_PORT_OPEN_FAILED` 或 `NANO_HANDSHAKE_FAILED`。
+
 ## 采集与离线重构
 
 1. 操作员先在扫描准备窗口提交 `prepare_scan {taskId,projectionCount,maxXraySec,geometry}`：实测焦点至转轴、转轴至屏幕、有效屏幕宽度、X/Y中心偏移（mm）、水平镜像、固定逆时针方向和实测来源一并验证并原子提交。唯一保存根目录取 `Parameters.savePath`，曝光取已确认原生快门；取消窗口不写半套配置、不动作、不建任务锁。随后预检鲜读固定相机策略、射线与转台状态，必要时再明确受控 HOME；预检后无第二个几何窗口。

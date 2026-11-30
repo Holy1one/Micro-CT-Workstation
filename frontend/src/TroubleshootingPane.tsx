@@ -68,6 +68,8 @@ export const TROUBLESHOOTING_GROUPS: Group[] = [
       { symptom: "The engine holds no turntable adapter", code: "RECONNECT_REQUIRED" },
       { symptom: "No valid HOME/Hall reference is established", code: "HOME_REQUIRED" },
       { symptom: "No fresh Nano STATUS is available", code: "NANO_STATUS_UNKNOWN" },
+      { symptom: "Windows found no serial ports", code: "NANO_NO_SERIAL_DEVICE" },
+      { symptom: "No serial port matches the Nano VID:PID allowlist", code: "NANO_NO_COMPATIBLE_PORT" },
       { symptom: "The Nano serial port could not be opened", code: "NANO_PORT_OPEN_FAILED" },
       { symptom: "The Nano handshake failed", code: "NANO_HANDSHAKE_FAILED" },
       { symptom: "Serial communication with the Nano failed", code: "NANO_COMMUNICATION_FAILED" },
