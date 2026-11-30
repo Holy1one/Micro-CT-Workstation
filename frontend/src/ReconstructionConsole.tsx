@@ -2,8 +2,7 @@ import { localize } from "./i18n";
 /** Compact reconstruction controls; events are supplied by the domain console log. */
 import { englishDisplayText } from "./engine/native-labels";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { LineIcon } from "./icons";
-import { CaretDown } from "@phosphor-icons/react";
+import { CaretDown, PlusIcon, TriangleIcon } from "@phosphor-icons/react";
 import type { DeviceOperation, ReconstructionMethodId, ReconstructionOptions, WorkstationView } from "./engine/types";
 import { chooseMaterialCalibration, isDesktopRuntime, openReconstructionPluginFolder } from "./platform/desktopPaths";
 import { WorkstationDialog } from "./WorkstationDialog";
@@ -131,7 +130,7 @@ export function ReconstructionConsole({ ws, projectOperation = null, openingProj
         setPluginFolderError(null);
         void openReconstructionPluginFolder().catch(error => setPluginFolderError(String(error)));
       }}>
-      <LineIcon name="plus" />
+      <PlusIcon weight="bold" aria-hidden="true" />
     </button>
   </span>;
   const pluginError = pluginFolderError && <p className="recon-workspace__reason tone-danger" role="alert">
@@ -221,7 +220,9 @@ export function ReconstructionConsole({ ws, projectOperation = null, openingProj
           <h3>{localize("Method")}</h3>
           <div className="recon-workspace__picker-controls">
             <div className="recon-workspace__picker-wheel">
-              <div className="recon-workspace__picker-window" aria-hidden="true" />
+              <div className="recon-workspace__picker-window" aria-hidden="true">
+                <TriangleIcon className="recon-workspace__picker-pointer" weight="fill" />
+              </div>
               <div className="recon-workspace__picker-list" id={pickerId} ref={list} role="listbox" tabIndex={0}
                 aria-label={localize("Reconstruction method")}
                 aria-activedescendant={wheelMethods.length ? `${pickerId}-${activeIndex}` : undefined}
@@ -273,10 +274,7 @@ export function ReconstructionConsole({ ws, projectOperation = null, openingProj
                     onClick={event => {
                       if (event.button === 0 && !hidden && !drag.current?.moved) confirmMethod(entry);
                     }}>
-                    <span className="recon-workspace__picker-label">
-                      <i className="recon-workspace__picker-mark" aria-hidden="true" />
-                      {label}
-                    </span>
+                    <span className="recon-workspace__picker-label">{label}</span>
                   </button>;
                 })}
               </div>
