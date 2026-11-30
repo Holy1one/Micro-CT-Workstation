@@ -1323,7 +1323,7 @@ function XrayPanel({ ws, busy, dispatch, stale }: { ws: WorkstationView; busy: b
           </div>
         </div>
         <div className="xray-action">
-          {!enableDisabled && (scanLocked || faultLocked) && (
+          {!actionDisabled && (scanLocked || faultLocked) && (
             <div className="xray-action-reason">
               {localize(faultLocked ? "Device fault · manual locked" : "Scan control · manual locked")}
             </div>
@@ -1337,10 +1337,12 @@ function XrayPanel({ ws, busy, dispatch, stale }: { ws: WorkstationView; busy: b
           >
             {localize(beamState === "on" ? "Xray OFF" : "Xray Enable")}
           </button>
-          {actionDisabled && <div className="xray-action-reason">
-            <span>{localize(actionReason)}</span>
-            {beamState === "unknown" && <button type="button" onClick={() => void dispatch({ type: "xray_off" })}>{localize("Request beam shutdown")}</button>}
-          </div>}
+          {actionDisabled && <p className="xray-action-reason">{localize(actionReason)}</p>}
+          {beamState === "unknown" && (
+            <button type="button" className="xray-secondary-btn xray-shutdown-btn" onClick={() => void dispatch({ type: "xray_off" })}>
+              {localize("Request beam-off confirmation")}
+            </button>
+          )}
         </div>
         <div className="xray-secondary">
           <p className="xray-zone-title">{localize("Device settings")}</p>

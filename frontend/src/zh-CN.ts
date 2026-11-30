@@ -149,7 +149,7 @@ export const zhCN: Readonly<Record<string, string>> = {
   "Wait for the current command": "请等待当前命令完成",
   "Manual X-ray output control": "手动射线输出控制",
   "Xray Enable": "打开射线",
-  "Request beam shutdown": "请求关束",
+  "Request beam-off confirmation": "请求关束确认",
   "Output OFF is unconfirmed": "关束未确认",
   "Xray OFF": "关闭射线",
   "On Sec": "开启秒数",
