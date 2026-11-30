@@ -12,9 +12,8 @@ interface SceneAction {
   disabledReason?: string | null;
 }
 
-export function SceneActionIsland({ state, summary, detail, tone, progress, actions }: {
+export function SceneActionIsland({ state, detail, tone, progress, actions }: {
   state: string;
-  summary: string;
   detail: string;
   tone: string;
   progress: number | null;
@@ -23,7 +22,13 @@ export function SceneActionIsland({ state, summary, detail, tone, progress, acti
   const [open, setOpen] = useState(false);
   const menuId = useId();
   const showProgress = !open && progress !== null;
+  const status = localize(state);
+  const statusDetail = localize(detail);
+  const statusLabel = statusDetail ? `${status} · ${statusDetail}` : status;
+  const actionLabels = actions.map(({ label }) => localize(label));
+  const labelSizingText = actionLabels.join("\n");
   const toggleLabel = localize(open ? `Close scene actions. Feedback state: ${state}.` : `Open scene actions. Feedback state: ${state}.`);
+  const stateRing = <span className="scene-island__ring" aria-hidden="true"><LineIcon name={state === "UNKNOWN" ? "question" : "pulse"} size={20} /></span>;
   const island = useRef<HTMLDivElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -85,8 +90,8 @@ export function SceneActionIsland({ state, summary, detail, tone, progress, acti
         aria-expanded={open}
         aria-controls={menuId}
         aria-haspopup="menu"
-        aria-label={showProgress ? `${toggleLabel} ${progress}%` : toggleLabel}
-        title={localize(detail)}
+        aria-label={[toggleLabel, showProgress && `${progress}%`, statusDetail].filter(Boolean).join(" ")}
+        title={statusLabel}
         onClick={() => open ? close() : setOpen(true)}
       >
         {showProgress ? <span className="scene-island__ring scene-island__ring--progress" aria-hidden="true">
@@ -95,16 +100,17 @@ export function SceneActionIsland({ state, summary, detail, tone, progress, acti
             <circle cx="21" cy="21" r="19" pathLength="100" strokeDasharray={`${progress} 100`} />
           </svg>
           {`${progress}%`}
-        </span> : <span className="scene-island__ring"><LineIcon name={state === "UNKNOWN" ? "question" : "pulse"} size={20} /></span>}
-        {state === "UNKNOWN" && <span className="scene-island__unknown" aria-hidden="true">{localize("Unknown")}</span>}
+        </span> : !open && stateRing}
+        {!open && state === "UNKNOWN" && <span className="scene-island__unknown" aria-hidden="true">{localize("Unknown")}</span>}
       </button>
       <div className="scene-island__content" inert={!open}>
-        <div className="scene-island__status" role="status" title={localize(detail)}>
-          <strong className={tone}>{localize(state)}</strong>
-          {summary && <><span aria-hidden="true">·</span><span className="scene-island__summary">{localize(summary)}</span></>}
+        <div className={`scene-island__status ${tone}`} role="status" title={statusLabel} aria-label={statusLabel}>
+          {open && stateRing}
+          <strong>{status}</strong>
         </div>
         <div ref={menu} id={menuId} role="menu" aria-label={localize("Scene actions")} onKeyDown={moveFocus}>
-          {actions.map(({ id, label, icon, hint, run, disabledReason }, index) => {
+          {actions.map(({ id, icon, hint, run, disabledReason }, index) => {
+            const label = actionLabels[index];
             const reasonId = `${menuId}-reason-${index}`;
             const reason = disabledReason && localize(englishDisplayText(disabledReason));
             return (
@@ -116,7 +122,7 @@ export function SceneActionIsland({ state, summary, detail, tone, progress, acti
                 data-action={id}
                 style={{ "--islandRow": index } as CSSProperties}
                 aria-disabled={disabledReason ? true : undefined}
-                aria-label={localize(label)}
+                aria-label={label}
                 aria-describedby={disabledReason ? reasonId : undefined}
                 title={reason || localize(englishDisplayText(hint))}
                 onClick={() => {
@@ -125,8 +131,8 @@ export function SceneActionIsland({ state, summary, detail, tone, progress, acti
                   run();
                 }}
               >
-                <LineIcon name={icon} size={20} />
-                <span>{localize(label)}</span>
+                <LineIcon className="scene-island__row-icon" name={icon} size={20} />
+                <span className="scene-island__row-label" data-labels={labelSizingText}><span>{label}</span></span>
                 {reason && <span id={reasonId} className="sr-only">{reason}</span>}
               </button>
             );

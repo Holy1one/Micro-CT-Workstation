@@ -1180,7 +1180,6 @@ function LiveScene({ snapshot, ws, theme, dispatch, stale, setupInvalid, feedbac
         {centerView === "equipment" && <SceneActionIsland
           state={stale ? "UNKNOWN" : feedback.state}
           tone={feedbackToneClass(stale ? "danger" : feedback.tone)}
-          summary={englishDisplayText(feedback.detail.split(" · ")[0])}
           detail={englishDisplayText(feedback.detail)}
           progress={(SCAN_ENGAGED_PHASES.has(snapshot.phase) || ws.progress.captured > 0)
             && Number.isFinite(ws.progress.percent) ? progressPercent(snapshot, ws, stale) : null}
