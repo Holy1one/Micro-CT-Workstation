@@ -2271,18 +2271,33 @@ pub(crate) mod tests {
         Arc::new(nano)
     }
     pub(crate) fn test_delayed_stop_nano()->(Arc<NanoAdapter>,Arc<Mutex<Vec<String>>>) {
-        struct Recorder {inner:FakeTransport,events:Arc<Mutex<Vec<String>>>}
-        impl LineTransport for Recorder{
+        test_delayed_stop_nano_with_warning_confirmation(|| {})
+    }
+
+    pub(crate) fn test_delayed_stop_nano_with_warning_confirmation(
+        on_warning_confirmed: impl Fn() + Send + 'static,
+    ) -> (Arc<NanoAdapter>, Arc<Mutex<Vec<String>>>) {
+        struct Recorder<F> {inner:FakeTransport,events:Arc<Mutex<Vec<String>>>,on_warning_confirmed:F}
+        impl<F: Fn() + Send> LineTransport for Recorder<F>{
             fn write_line(&mut self,line:&str)->io::Result<()>{
                 self.events.lock().unwrap().push(format!("TX {line}"));
                 if line.starts_with("STOP ") { thread::sleep(Duration::from_millis(40)); }
                 self.inner.write_line(line)
             }
-            fn read_line(&mut self,timeout:Duration)->io::Result<Option<String>>{let line=self.inner.read_line(timeout)?;if let Some(line)=line.as_ref(){self.events.lock().unwrap().push(format!("RX {line}"));}Ok(line)}
+            fn read_line(&mut self, timeout: Duration) -> io::Result<Option<String>> {
+                let line = self.inner.read_line(timeout)?;
+                if let Some(line) = line.as_ref() {
+                    self.events.lock().unwrap().push(format!("RX {line}"));
+                    if line.starts_with("OK ") && line.ends_with(" XRAY_WARNING=ON") {
+                        (self.on_warning_confirmed)();
+                    }
+                }
+                Ok(line)
+            }
         }
         let state=Arc::new(Mutex::new(FakeState{warning_response_delay:Duration::from_millis(120),..Default::default()}));
         let events=Arc::new(Mutex::new(Vec::new()));let mut adapter=NanoAdapter::new();
-        adapter.connect_transport_for_test("MEMORY-DELAYED-STOP",Box::new(Recorder{inner:FakeTransport::new(state),events:events.clone()})).unwrap();
+        adapter.connect_transport_for_test("MEMORY-DELAYED-STOP",Box::new(Recorder{inner:FakeTransport::new(state),events:events.clone(),on_warning_confirmed})).unwrap();
         (Arc::new(adapter),events)
     }
 

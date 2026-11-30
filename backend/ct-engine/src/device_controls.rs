@@ -1152,6 +1152,12 @@ impl Engine {
     }
     fn enqueue_preset_write(&mut self,plan:crate::presets::PresetWritePlan)->Result<(),&'static str>{self.enqueue_device("preset_storage","persist",move|cancel|{plan.execute(&cancel)?;Ok(Box::new(move|engine|engine.preset_store.commit(plan)))})}
     fn enqueue_stop(&mut self,all:bool,disconnect:bool)->Result<(),&'static str> {
+        let xray_never_connected = self.xray.is_none()
+            && !self.ever_xray
+            && self.cached_xray_health.is_none()
+            && !self.beam_on
+            && self.real_scan.is_none()
+            && !matches!(self.phase, Phase::Running | Phase::Paused | Phase::Finishing);
         self.invalidate_update_report_for_stop();
         if all {self.operations.cancel_for_stop();}else{self.operations.cancel_device("xray");}
         if all {self.scan_stop_requested=true;self.task_stop_cleanup_confirmed=false;}
@@ -1194,10 +1200,11 @@ impl Engine {
             let mut errors=vec![];
             let off_confirmed=if let Some(rx)=xray_receive {match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())){Ok(Ok(health))=>health.beam_off_confirmed,Ok(Err(error))=>{errors.push(format!("OFF unconfirmed: {error}"));false},Err(_)=>{errors.push("OFF unconfirmed: worker timeout".into());false}}}else{false};
             if let Some(rx)=nano_receive{match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())){Ok(Ok(()))=>{},Ok(Err(error))=>errors.push(error),Err(_)=>errors.push("Nano cleanup unconfirmed".into())}}
+            let warning_required = !off_confirmed && !xray_never_connected;
             // OFF and STOP were already admitted independently. The warning
-            // command must follow STOP readback, including warning ON for UNKNOWN.
+            // command must follow STOP readback, including when OFF is unknown.
             if let Some(nano)=warning_nano.filter(|_|!cancel.load(Ordering::SeqCst)){
-                if let Err(error)=nano.set_xray_warning_cancelled(!off_confirmed,cancel.clone()){
+                if let Err(error)=nano.set_xray_warning_cancelled(warning_required,cancel.clone()){
                     errors.push(format!("Nano warning state unconfirmed: {error}"));
                 }
             }
@@ -1209,7 +1216,7 @@ impl Engine {
             Ok(Box::new(move |engine|{
                 if all {engine.cached_camera_health=engine.camera.as_ref().map(|camera|camera.health());}
                 engine.cached_xray_health=engine.xray.as_ref().map(|xray|xray.health());
-                if disconnect && !off_confirmed && engine.nano.is_some() {
+                if disconnect && warning_required && engine.nano.is_some() {
                     engine.log("WARN","turntable","X-ray OFF unconfirmed. Nano warning retained on disconnect.");
                 }
                 if disconnect {engine.nano=None;engine.camera=None;engine.xray=None;engine.connected=false;engine.set_kv_confirmed=false;engine.set_ua_confirmed=false;engine.usb_auto_shut_down_confirmed=false;}
@@ -1220,6 +1227,9 @@ impl Engine {
                 engine.last_error=None;Ok(())
             }))
         })?;
+        if xray_never_connected && self.nano.is_some() {
+            self.log("INFO", "turntable", "X-ray source never connected in this session; local warning not asserted");
+        }
         if let Some(lock)=camera_stop_lock {
             self.camera_stop_operation=self.operations.last_id.clone().map(|id|(id,lock));
         }
@@ -1578,7 +1588,10 @@ mod tests{
     #[test]
     fn manual_beam_on_requests_nano_warning() {
         let mut engine=Engine::new(false);
-        let (nano,events)=crate::devices::turntable::test_delayed_stop_nano();
+        let (warning_tx, warning_rx) = mpsc::channel();
+        let (nano, _) = crate::devices::turntable::test_delayed_stop_nano_with_warning_confirmation(move || {
+            warning_tx.send(Instant::now()).unwrap();
+        });
         engine.nano=Some(nano);
         let (xray,probe)=crate::devices::xray::test_worker(20.0,100.0);
         engine.xray=Some(xray);
@@ -1588,7 +1601,9 @@ mod tests{
         pump(&mut engine);
         assert_eq!(engine.operations.history.last().unwrap().status,"completed");
         assert!(probe.output_enabled());
-        assert!(events.lock().unwrap().iter().any(|line|line.starts_with("TX XRAY_WARNING ")&&line.ends_with(" ON")));
+        let warning_confirmed_at = warning_rx.try_recv().unwrap();
+        let (_, beam_enabled_at) = probe.beam_transitions().into_iter().find(|(enabled, _)| *enabled).unwrap();
+        assert!(warning_confirmed_at <= beam_enabled_at);
         engine.device_command("stop",json!({})).unwrap().unwrap();
         pump(&mut engine);
         assert!(!probe.output_enabled());
@@ -2209,15 +2224,64 @@ mod tests{
         assert_eq!(engine.parameters.exposure_ms,123.0);assert!(!engine.fault_latched);assert!(engine.camera.as_ref().unwrap().health().connected);
     }
     #[test]
+    fn cold_turntable_only_stop_sends_warning_off_after_stop_confirmation() {
+        let (nano, events) = crate::devices::turntable::test_delayed_stop_nano();
+        let mut engine = Engine::new(false);
+        engine.test_connections.nano = Some(Arc::new(move || Ok(nano.clone())));
+        engine.command("turntable_connect", json!({})).unwrap();
+        pump(&mut engine);
+        assert!(engine.nano.is_some());
+        assert!(engine.xray.is_none() && !engine.ever_xray);
+        events.lock().unwrap().clear();
+
+        engine.command("stop", json!({})).unwrap();
+        pump(&mut engine);
+
+        assert_eq!(engine.operations.history.last().unwrap().status, "completed");
+        assert!(!engine.fault_latched);
+        assert_eq!(engine.snapshot()["workstation"]["xray"]["beamState"], "unknown");
+        assert_eq!(engine.logs.iter().filter(|log| log["level"] == "INFO" && log["source"] == "turntable"
+            && log["message"] == "X-ray source never connected in this session; local warning not asserted").count(), 1);
+        let events = events.lock().unwrap();
+        let stopped = events.iter().position(|line| line.starts_with("RX STOPPED ")).unwrap();
+        let warning = events.iter().position(|line| line.starts_with("TX XRAY_WARNING ") && line.ends_with(" OFF")).unwrap();
+        assert!(stopped < warning, "{events:?}");
+        assert!(!events.iter().any(|line| line.starts_with("TX XRAY_WARNING ") && line.ends_with(" ON")), "{events:?}");
+    }
+
+    #[test]
     fn source_unknown_warning_on_follows_delayed_nano_stop_confirmation(){
-        let(nano,events)=crate::devices::turntable::test_delayed_stop_nano();let mut engine=Engine::new(false);engine.nano=Some(nano);engine.connected=true;
-        engine.device_command("stop",json!({})).unwrap().unwrap();let expected=engine.operations.last_id.clone().unwrap();
-        let deadline=Instant::now()+Duration::from_secs(3);while engine.operations.is_active()&&Instant::now()<deadline{engine.tick();std::thread::sleep(Duration::from_millis(5));}
-        assert_eq!(engine.operations.history.iter().find(|operation|operation.operation_id==expected).unwrap().status,"completed");
-        assert!(!engine.fault_latched);assert_eq!(engine.snapshot()["workstation"]["xray"]["beamState"],"unknown");
+        let (nano, events) = crate::devices::turntable::test_delayed_stop_nano();
+        let (xray, probe) = crate::devices::xray::test_worker(20.0, 100.0);
+        let mut engine = Engine::new(false);
+        engine.test_connections.xray = Some(Arc::new(move || Ok(xray.clone())));
+        engine.command("xray_connect", json!({})).unwrap();
+        pump(&mut engine);
+        assert!(engine.ever_xray && engine.xray.as_ref().unwrap().health().connected);
+        engine.nano = Some(nano);
+        engine.connected = true;
+
+        // Retire the failed owner before Stop, so OFF cannot be read back.
+        let mut lost_xray = engine.xray.take().unwrap();
+        probe.panic_next_read();
+        assert!(lost_xray.refresh_status().is_err());
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while lost_xray.health().connected && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let health = lost_xray.health();
+        assert!(!health.connected && !health.beam_off_confirmed);
+        engine.cached_xray_health = Some(health);
+
+        engine.command("stop", json!({})).unwrap();
+        pump(&mut engine);
+
+        assert_eq!(engine.operations.history.last().unwrap().status, "completed");
+        assert_eq!(engine.snapshot()["workstation"]["xray"]["beamState"], "unknown");
         let events=events.lock().unwrap();let stopped=events.iter().position(|line|line.starts_with("RX STOPPED ")).unwrap();
         let warning=events.iter().position(|line|line.starts_with("TX XRAY_WARNING ")&&line.ends_with(" ON")).unwrap();
         assert!(stopped<warning,"warning ON must not race an admitted STOP: {events:?}");
+        assert!(!events.iter().any(|line| line.starts_with("TX XRAY_WARNING ") && line.ends_with(" OFF")), "{events:?}");
         assert!(!events.iter().any(|line|line.starts_with("TX HOME ")||line.starts_with("TX MOVE_")));
     }
     #[test]

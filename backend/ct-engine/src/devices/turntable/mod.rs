@@ -17,7 +17,7 @@ pub(crate) use nano::tests::test_card_homed_nano;
 #[cfg(test)]
 pub(crate) use nano::tests::test_stopped_reference_nano;
 #[cfg(test)]
-pub(crate) use nano::tests::test_delayed_stop_nano;
+pub(crate) use nano::tests::{test_delayed_stop_nano, test_delayed_stop_nano_with_warning_confirmation};
 
 pub use nano::{
     MoveOutcome, MoveTicket, NanoAdapter, NanoConnectionState, NanoError, NanoHealth, NanoIdentity,
