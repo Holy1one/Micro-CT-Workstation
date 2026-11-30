@@ -250,15 +250,9 @@ button[aria-busy="true"] { cursor: progress; }
   gap: 9px;
   transition: background-color var(--durFast) var(--easeOut);
 }
-.menu-group--task { position: static; }
 .menu-group--task .menu-dropdown {
-  /* Keep the camera controls and the expanded scene actions clear. */
-  left: 36%;
+  left: 0;
   min-width: max-content;
-}
-.design-canvas:has(.workstation-media-layer) .menu-group--task .menu-dropdown {
-  /* Drop below the photo and Live View toolbars. */
-  top: 200px;
 }
 .menu-group--task .menu-dropdown__item {
   height: var(--controlHeightCompact);
