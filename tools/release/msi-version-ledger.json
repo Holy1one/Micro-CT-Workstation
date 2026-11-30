@@ -297,6 +297,10 @@
     {
       "appVersion": "0.9.75",
       "productVersion": "0.9.75"
+    },
+    {
+      "appVersion": "0.9.76",
+      "productVersion": "0.9.76"
     }
   ]
 }
