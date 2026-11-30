@@ -181,13 +181,14 @@ button[aria-busy="true"] { cursor: progress; }
 
 .sys-menu { display: flex; align-items: center; gap: 2px; height: 100%; }
 .title-drag-space { align-self: stretch; flex: 1 1 auto; min-width: 24px; }
-.sys-menu button {
+.sys-menu__item {
   border: 0;
   background: transparent;
   padding: 0 12px;
   height: 36px;
   border-radius: 7px;
   font-size: var(--fontSizeBody);
+  white-space: nowrap;
   color: var(--textSecondary);
   cursor: pointer;
 }
@@ -214,9 +215,9 @@ button[aria-busy="true"] { cursor: progress; }
 
 .menu-dropdown {
   position: absolute;
-  top: calc(100% + 8px);
-  left: -8px;
-  min-width: 232px;
+  top: calc(100% + 8px / var(--workstation-zoom, 1));
+  left: 0;
+  min-width: max-content;
   padding: 6px;
   display: flex;
   flex-direction: column;
@@ -232,34 +233,22 @@ button[aria-busy="true"] { cursor: progress; }
   animation: menu-pop var(--durBase) var(--easeOut);
 }
 .menu-dropdown__item {
-  min-height: var(--controlHeight);
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: var(--controlHeightCompact);
   padding: 5px 10px;
   border: 0;
   border-radius: 6px;
   background: transparent;
   box-shadow: none;
-  font-size: var(--fontSizeHint);
-  text-align: left;
-  color: var(--textPrimary);
-  cursor: pointer;
-}
-.menu-dropdown__item {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 9px;
-  transition: background-color var(--durFast) var(--easeOut);
-}
-.menu-group--task .menu-dropdown {
-  left: 0;
-  min-width: max-content;
-}
-.menu-group--task .menu-dropdown__item {
-  height: var(--controlHeightCompact);
-  min-height: var(--controlHeightCompact);
   font-size: var(--fontSizeMenuCompact);
   line-height: 1.25;
   white-space: nowrap;
+  text-align: left;
+  color: var(--textPrimary);
+  cursor: pointer;
+  transition: background-color var(--durFast) var(--easeOut);
 }
 .menu-dropdown__icon { flex: 0 0 auto; color: var(--textSecondary); transition: color var(--durFast) var(--easeOut); }
 .menu-dropdown__item:hover:not(:disabled) { background: var(--neutralSoft); }

@@ -278,7 +278,7 @@ function MenuBar({
         {MENU_GROUPS.map((group) => {
           const open = openMenu === group.label;
           return (
-            <span className={group.label === "Task" ? "menu-group menu-group--task" : "menu-group"} key={group.label}>
+            <span className="menu-group" key={group.label}>
               <button
                 type="button"
                 className={`sys-menu__item ${open ? "is-open" : ""}`}
@@ -2209,13 +2209,19 @@ export function App() {
   };
   const info = dialog ? <InfoDialog kind={dialog} version={version} ws={ws || null} snapshot={snapshot} adapterKind={adapterKind} theme={theme} troubleshootingGroup={troubleshootingGroup} onTheme={setTheme} onClose={() => setDialog(null)} /> : null;
   const failureBanner = <FailureBanner report={visibleFailure} onDismiss={dismissFailure} onTroubleshooting={openTroubleshooting} onDiagnostics={() => setDialog("diagnostics")} topOffset={Math.round(FAILURE_TOP_LANE_DESIGN_PX * canvasLayout.zoom)} />;
-  if (!snapshot || !ws) return <main className="viewport-shell"><div className="design-canvas" style={{zoom:canvasLayout.zoom,width:`${canvasLayout.designWidth}px`,height:`${canvasLayout.designHeight}px`}}><MenuBar theme={theme} availability={availability} onAction={id => void handleMenuAction(id)} version={version} /><div className="app-divider" /><main className="boot-screen"><strong>{localize("Micro-CT Workstation")}</strong><span>{localize(englishDisplayText(error || "Starting control service…"))}</span><span>{localize("Device readings are UNKNOWN. Help and desktop platform actions remain available.")}</span></main><div className="app-divider" /><footer className="status-bar">{localize("Control service unavailable · no device action permitted")}</footer>{localize(failureBanner)}{localize(info)}<UpdateDialog open={update} onClose={() => setUpdate(false)} /></div></main>;
+  const canvasStyle = {
+    "--workstation-zoom": canvasLayout.zoom,
+    zoom: canvasLayout.zoom,
+    width: `${canvasLayout.designWidth}px`,
+    height: `${canvasLayout.designHeight}px`,
+  } as CSSProperties;
+  if (!snapshot || !ws) return <main className="viewport-shell"><div className="design-canvas" style={canvasStyle}><MenuBar theme={theme} availability={availability} onAction={id => void handleMenuAction(id)} version={version} /><div className="app-divider" /><main className="boot-screen"><strong>{localize("Micro-CT Workstation")}</strong><span>{localize(englishDisplayText(error || "Starting control service…"))}</span><span>{localize("Device readings are UNKNOWN. Help and desktop platform actions remain available.")}</span></main><div className="app-divider" /><footer className="status-bar">{localize("Control service unavailable · no device action permitted")}</footer>{localize(failureBanner)}{localize(info)}<UpdateDialog open={update} onClose={() => setUpdate(false)} /></div></main>;
   const submitPreparation = async (draft: ScanPreparation) => {
     if (auxiliaryCurrent.current !== "prepare") return false;
     setPreparationError(null);
     return runScanPreparationRequest(preparationScope.current, draft, () => preparationContext.current, actions.run, setPreparationStage, setPreparationError);
   };
-  return <main className="viewport-shell"><div className="design-canvas" style={{"--workstation-zoom":canvasLayout.zoom,zoom:"var(--workstation-zoom)",width:`${canvasLayout.designWidth}px`,height:`${canvasLayout.designHeight}px`} as CSSProperties}><MenuBar theme={theme} availability={availability} onAction={id => void handleMenuAction(id)} version={version} /><div className="app-divider" />
+  return <main className="viewport-shell"><div className="design-canvas" style={canvasStyle}><MenuBar theme={theme} availability={availability} onAction={id => void handleMenuAction(id)} version={version} /><div className="app-divider" />
     {localize(failureBanner)}
     <section className="workspace-body">
       <aside className="col device-column"><CameraPanel snapshot={snapshot} stale={stale} pending={pending} model={model} run={actions.run} cardImportReason={cardImportReason} onAdvanced={() => setAuxiliary("camera")} onPhoto={onPhoto} mediaRevision={requestRevision} onLive={revision => { if(revision === presentation.current) navigate("live"); }} /><TurntablePanel snapshot={snapshot} stale={stale} pending={pending} run={actions.run} onPreflight={openPreparation} onRecovery={() => setAuxiliary("recovery")} onBench={() => setAuxiliary("bench")} /></aside>
