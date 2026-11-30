@@ -1185,7 +1185,7 @@ function LiveScene({ snapshot, ws, theme, dispatch, stale, setupInvalid, feedbac
             && Number.isFinite(ws.progress.percent) ? progressPercent(snapshot, ws, stale) : null}
           actions={[
             {
-              id: "home", label: "Home", icon: "crosshair", hint: homeHint,
+              id: "home", label: "Home", icon: "home", hint: homeHint,
               disabledReason: serviceReason || setupReason || (!dock.home ? homeHint : null),
               run: () => void dispatch({ type: "home" }),
             },
@@ -1195,7 +1195,7 @@ function LiveScene({ snapshot, ws, theme, dispatch, stale, setupInvalid, feedbac
               run: () => void dispatch({ type: play.command }),
             },
             {
-              id: "restore", label: "Restore", icon: "history", hint: restoreHint,
+              id: "restore", label: "Restore", icon: "restore", hint: restoreHint,
               disabledReason: serviceReason || setupReason || (!dock.restore ? restoreHint : null),
               run: () => void dispatch({ type: "restore_previous" }),
             },

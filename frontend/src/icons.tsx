@@ -289,3 +289,35 @@ export function LineIcon({
     </svg>
   );
 }
+
+const SCENE_ACTION_PATHS = {
+  home: (
+    <>
+      <circle cx="12" cy="12" r="5" />
+      <path d="M12 5.75v2.5m0 7.5v2.5M5.75 12h2.5m7.5 0h2.5" />
+      <circle cx="12" cy="12" r="1.25" fill="currentColor" stroke="none" />
+    </>
+  ),
+  play: <path d="M6.9 5.75 17.725 12 6.9 18.25Z" />,
+  restore: <path d="M6.875 6A7 7 0 1 0 16.125 6m3.49-.245L16.125 6l.245 3.49" />,
+  stop: <rect x="6" y="6" width="12" height="12" rx="2" />,
+};
+
+export type SceneActionIconName = keyof typeof SCENE_ACTION_PATHS;
+
+export function SceneActionIcon({ name, className }: { name: SceneActionIconName; className?: string }) {
+  return (
+    <svg
+      className={className}
+      width={20}
+      height={20}
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      focusable="false"
+      {...STROKE}
+      strokeWidth={1.75}
+    >
+      {SCENE_ACTION_PATHS[name]}
+    </svg>
+  );
+}

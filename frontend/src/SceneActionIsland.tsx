@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { localize } from "./i18n";
-import { LineIcon, type LineIconName } from "./icons";
+import { LineIcon, SceneActionIcon, type SceneActionIconName } from "./icons";
 import { englishDisplayText } from "./engine/native-labels";
 
 interface SceneAction {
   id: "home" | "play" | "restore" | "stop";
   label: string;
-  icon: LineIconName;
+  icon: SceneActionIconName | "pause";
   hint: string;
   run: () => void;
   disabledReason?: string | null;
@@ -131,7 +131,9 @@ export function SceneActionIsland({ state, detail, tone, progress, actions }: {
                   run();
                 }}
               >
-                <LineIcon className="scene-island__row-icon" name={icon} size={20} />
+                {icon === "pause"
+                  ? <LineIcon className="scene-island__row-icon" name="pause" size={20} />
+                  : <SceneActionIcon className="scene-island__row-icon" name={icon} />}
                 <span className="scene-island__row-label" data-labels={labelSizingText}><span>{label}</span></span>
                 {reason && <span id={reasonId} className="sr-only">{reason}</span>}
               </button>

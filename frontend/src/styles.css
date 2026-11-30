@@ -666,7 +666,7 @@ i.tone-danger { background: var(--danger); }
 [data-state="scanning"] .scene-island__row[data-action="play"] { --actionColor: var(--warn); }
 [data-state="paused"] .scene-island__row[data-action="play"] { --actionColor: var(--btnResume); }
 .scene-island__row[data-action="restore"] { --actionColor: var(--violet); }
-.scene-island__row[data-action="stop"] { --actionColor: var(--danger); }
+.scene-island__row[data-action="stop"] { --actionColor: var(--dangerText); }
 .scene-island__row-icon {
   flex: 0 0 20px;
   width: 20px;
