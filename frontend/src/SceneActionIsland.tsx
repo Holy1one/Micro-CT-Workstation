@@ -21,14 +21,14 @@ export function SceneActionIsland({ state, detail, tone, progress, actions }: {
 }) {
   const [open, setOpen] = useState(false);
   const menuId = useId();
-  const showProgress = !open && progress !== null;
+  const unknown = state === "UNKNOWN";
+  const showProgress = !unknown && progress !== null;
   const status = localize(state);
   const statusDetail = localize(detail);
   const statusLabel = statusDetail ? `${status} · ${statusDetail}` : status;
   const actionLabels = actions.map(({ label }) => localize(label));
   const labelSizingText = actionLabels.join("\n");
   const toggleLabel = localize(open ? `Close scene actions. Feedback state: ${state}.` : `Open scene actions. Feedback state: ${state}.`);
-  const stateRing = <span className="scene-island__ring" aria-hidden="true"><LineIcon name={state === "UNKNOWN" ? "question" : "pulse"} size={20} /></span>;
   const island = useRef<HTMLDivElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -94,18 +94,19 @@ export function SceneActionIsland({ state, detail, tone, progress, actions }: {
         title={statusLabel}
         onClick={() => open ? close() : setOpen(true)}
       >
-        {showProgress ? <span className="scene-island__ring scene-island__ring--progress" aria-hidden="true">
-          <svg className="scene-island__progress-arc" viewBox="0 0 42 42" strokeWidth="2">
-            <circle cx="21" cy="21" r="19" />
-            <circle cx="21" cy="21" r="19" pathLength="100" strokeDasharray={`${progress} 100`} />
-          </svg>
-          {`${progress}%`}
-        </span> : !open && stateRing}
-        {!open && state === "UNKNOWN" && <span className="scene-island__unknown" aria-hidden="true">{localize("Unknown")}</span>}
+        <span className={`scene-island__ring${showProgress ? " scene-island__ring--progress" : unknown ? " scene-island__ring--unknown" : ""}`} aria-hidden="true">
+          {showProgress ? <>
+            <svg className="scene-island__progress-arc" viewBox="0 0 42 42" strokeWidth="2">
+              <circle cx="21" cy="21" r="19" />
+              <circle cx="21" cy="21" r="19" pathLength="100" strokeDasharray={`${progress} 100`} />
+            </svg>
+            {`${progress}%`}
+          </> : <LineIcon name={unknown ? "question" : "pulse"} size={20} />}
+        </span>
+        {!open && unknown && <span className="scene-island__unknown" aria-hidden="true">{localize("Unknown")}</span>}
       </button>
       <div className="scene-island__content" inert={!open}>
         <div className={`scene-island__status ${tone}`} role="status" title={statusLabel} aria-label={statusLabel}>
-          {open && stateRing}
           <strong>{status}</strong>
         </div>
         <div ref={menu} id={menuId} role="menu" aria-label={localize("Scene actions")} onKeyDown={moveFocus}>

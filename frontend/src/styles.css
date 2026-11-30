@@ -494,9 +494,9 @@ i.tone-danger { background: var(--danger); }
   position: relative;
   z-index: 3;
   display: grid;
-  grid-template-columns: 20px repeat(2, minmax(0, 1fr));
+  grid-template-columns: 20px repeat(2, max-content);
   align-items: center;
-  flex: 0 0 228px;
+  flex: 0 0 auto;
   padding: 3px;
   border-radius: 10px;
   background: var(--segTrack);
@@ -506,7 +506,7 @@ i.tone-danger { background: var(--danger); }
 .scene-lock__segment > button {
   width: 100%;
   height: 26px;
-  padding: 0 4px;
+  padding: 0 8px;
   border: 0;
   border-radius: 7px;
   background: transparent;
@@ -621,11 +621,9 @@ i.tone-danger { background: var(--danger); }
   top: -1px;
   left: -1px;
   z-index: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
+  display: grid;
+  grid-template-columns: var(--islandSize);
+  place-items: center;
   width: var(--islandSize);
   height: var(--islandSize);
   padding: 0;
@@ -636,10 +634,7 @@ i.tone-danger { background: var(--danger); }
 }
 .scene-island .scene-island__toggle:hover { background-color: var(--islandKeyHover); }
 .scene-island[data-open="true"] .scene-island__toggle {
-  position: relative;
-  grid-area: 1 / 1;
-  left: 0;
-  width: 100%;
+  width: calc(100% + 2px);
   border-radius: var(--radiusPanel) var(--radiusPanel) 0 0;
 }
 .scene-island__ring {
@@ -669,8 +664,15 @@ i.tone-danger { background: var(--danger); }
   transform: rotate(-90deg);
 }
 .scene-island__progress-arc circle + circle { stroke: currentColor; }
-.scene-island__unknown { font-size: var(--fontSizeIslandStatus); line-height: 1; }
-.scene-island__toggle:has(.scene-island__unknown) .scene-island__ring { width: 26px; height: 26px; }
+.scene-island__ring--unknown { width: 26px; height: 26px; }
+.scene-island__unknown {
+  position: absolute;
+  bottom: 4px;
+  left: 0;
+  width: var(--islandSize);
+  font-size: var(--fontSizeIslandStatus);
+  line-height: 1;
+}
 
 .scene-island__content {
   display: contents;
@@ -683,14 +685,13 @@ i.tone-danger { background: var(--danger); }
 .scene-island__status {
   grid-area: 1 / 1;
   display: flex;
-  justify-content: center;
   align-items: center;
-  gap: var(--space2);
+  padding-inline-start: var(--islandSize);
+  padding-bottom: 1px;
   height: var(--islandStatusHeight);
   font-size: var(--fontSizeHint);
   white-space: nowrap;
 }
-.scene-island__status .scene-island__ring { flex-shrink: 0; }
 .scene-island__row {
   display: flex;
   align-items: center;
@@ -740,8 +741,11 @@ i.tone-danger { background: var(--danger); }
 .scene-island__status,
 .scene-island__row {
   opacity: 0;
+  transition: opacity var(--islandFade) var(--easeControl);
+}
+.scene-island__row {
   transform: translateY(var(--space1));
-  transition: opacity var(--islandFade) var(--easeControl), transform var(--islandFade) var(--easeControl);
+  transition-property: opacity, transform;
 }
 .scene-island[data-open="true"] :is(.scene-island__status, .scene-island__row) {
   opacity: 1;
