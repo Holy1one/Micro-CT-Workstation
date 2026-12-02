@@ -10,14 +10,20 @@ pub(super) fn references(scan: &Path, frames: &[ReferenceFrame], map: &ScreenMap
     let mut mean=vec![0f32;DETECTOR_N*DETECTOR_N];
     let mut variance=mean.clone();
     for (k,frame) in frames.iter().enumerate() {
-        let image=decode_blue(&verified_path(scan,&frame.path,frame.bytes,&frame.sha256)?)?;
+        let work = ProgressSpan::new(progress, 13.0, 24.0);
+        let total = (REFERENCE_COUNT * 2) as f64;
+        let span = work.sub(*completed as f64 / total, (*completed + 1) as f64 / total);
+        let message = "处理校正帧与噪声统计";
+        let mut bytes = ByteProgress::new(span.sub(0.0, 0.25), frame.bytes, message);
+        let image = decode_blue(&verified_path_reporting(scan, &frame.path, frame.bytes,
+            &frame.sha256, |n| bytes.advance(n))?)?;
         let sampled=remap(&image,map,mirror)?;
         for i in 0..mean.len() {
             let delta=sampled[i]-mean[i]; mean[i]+=delta/(k+1) as f32;
             variance[i]+=delta*(sampled[i]-mean[i]);
         }
         *completed+=1;
-        set_progress(progress,"running",(10+*completed*10/(REFERENCE_COUNT*2)) as u8,"处理校正帧与噪声统计");
+        span.report(1, 1, message);
     }
     for value in &mut variance {*value/=frames.len().saturating_sub(1).max(1) as f32;}
     Ok(ReferenceStats {mean,variance})
@@ -140,7 +146,7 @@ pub(super) struct AxisEstimate {
 
 /// Conjugate fan rays only at the source plane. Fixed common ray set across
 /// candidates, disjoint fit/held angles, bounded search and improvement gate.
-pub(super) fn estimate_axis(stack:&[f32],angles:&[f64],pitch:f64,sdd:f64,u0:f64,v0:f64)->AxisEstimate {
+pub(super) fn estimate_axis(stack:&[f32],angles:&[f64],pitch:f64,sdd:f64,u0:f64,v0:f64,mut report: impl FnMut(usize, usize))->AxisEstimate {
     let n=DETECTOR_N;let count=angles.len();let half=(n-1) as f64/2.;
     let mut result=AxisEstimate {recorded_offset_mm:u0,applied_offset_mm:u0,candidate_offset_mm:u0,
         fit_error_before:0.,fit_error_after:0.,held_error_before:0.,held_error_after:0.,paired_rays:0,
@@ -173,7 +179,7 @@ pub(super) fn estimate_axis(stack:&[f32],angles:&[f64],pitch:f64,sdd:f64,u0:f64,
             let e=(value-observed).abs();
             if view%3==2 {error.1+=e;error.3+=1;}else{error.0+=e;error.2+=1;}
         }
-    }}
+    } report(view + 1, count); }
     if errors[16].2<300 || errors[16].3<150 {return result;}
     let scores:Vec<_>=errors.iter().map(|e|(e.0/e.2 as f64,e.1/e.3 as f64)).collect();
     let best=(0..scores.len()).min_by(|a,b|scores[*a].0.total_cmp(&scores[*b].0)).unwrap();
@@ -191,8 +197,8 @@ pub(super) fn estimate_axis(stack:&[f32],angles:&[f64],pitch:f64,sdd:f64,u0:f64,
 /// New versioned pipeline only. Expand a boundary optimum, retain a fixed
 /// common geometric ray set within each stage, and require held-angle evidence.
 /// The archived five-schema pipeline above retains its numerical contract.
-pub(super) fn estimate_axis_extended(stack:&[f32],angles:&[f64],pitch:f64,sdd:f64,u0:f64,v0:f64)->AxisEstimate {
-    let mut fallback=estimate_axis(&[],&[],pitch,sdd,u0,v0);
+pub(super) fn estimate_axis_extended(stack:&[f32],angles:&[f64],pitch:f64,sdd:f64,u0:f64,v0:f64,mut report: impl FnMut(usize, usize))->AxisEstimate {
+    let mut fallback=estimate_axis(&[],&[],pitch,sdd,u0,v0,|_, _| {});
     let n=DETECTOR_N;let count=angles.len();let half=(n-1) as f64/2.;
     if count<60 || stack.len()!=count*n*n || !pitch.is_finite() || pitch<=0. || sdd<=0. {
         return fallback;
@@ -207,7 +213,7 @@ pub(super) fn estimate_axis_extended(stack:&[f32],angles:&[f64],pitch:f64,sdd:f6
     let row=half+v0/pitch;
     if row<1. || row>(n-2) as f64 {return fallback;}
     let sample=|view:usize,col:f64| sample_detector(&stack[view*n*n..(view+1)*n*n],col,row) as f64;
-    for radius in [16usize,32,48] {
+    for (pass, radius) in [16usize,32,48].into_iter().enumerate() {
         let candidates:Vec<_>=(-(radius as i32)*4..=radius as i32*4)
             .map(|i|u0+i as f64*pitch/4.).collect();
         let baseline=radius*4;
@@ -232,7 +238,7 @@ pub(super) fn estimate_axis_extended(stack:&[f32],angles:&[f64],pitch:f64,sdd:f6
                 let residual=(value-observed).abs();
                 if view%3==2 {e.1+=residual;e.3+=1;} else {e.0+=residual;e.2+=1;}
             }
-        }}
+        } report(pass * count + view + 1, 3 * count); }
         if errors[baseline].2<300 || errors[baseline].3<150 {
             fallback.reason=format!("insufficient fixed common rays at radius {radius} pixels");
             return fallback;
@@ -313,7 +319,7 @@ mod tests {
     }
     #[test]
     fn empty_axis_data_cannot_change_geometry() {
-        let e=estimate_axis(&vec![0.;60*DETECTOR_N*DETECTOR_N],&(0..60).map(|i|-(i as f64)*PI/30.).collect::<Vec<_>>(),0.15625,95.,0.5,0.);
+        let e=estimate_axis(&vec![0.;60*DETECTOR_N*DETECTOR_N],&(0..60).map(|i|-(i as f64)*PI/30.).collect::<Vec<_>>(),0.15625,95.,0.5,0., |_, _| {});
         assert!(!e.accepted);assert_eq!(e.applied_offset_mm,0.5);
     }
     #[test]
@@ -349,7 +355,7 @@ mod tests {
                     for row in 0..n {stack[(k*n+row)*n+col]=value as f32;}
                 }
             }
-            let e=estimate_axis(&stack,&angles,pitch,95.,0.,0.);
+            let e=estimate_axis(&stack,&angles,pitch,95.,0.,0., |_, _| {});
             assert!(e.accepted,"{} {}",e.reason,e.paired_rays);
             assert!((e.applied_offset_mm-true_offset).abs()<=pitch,"{}",e.applied_offset_mm);
         }
@@ -371,7 +377,7 @@ mod tests {
                     for row in 0..n {stack[(view*n+row)*n+col]=value as f32;}
                 }
             }
-            let e=estimate_axis_extended(&stack,&angles,pitch,95.,0.,0.);
+            let e=estimate_axis_extended(&stack,&angles,pitch,95.,0.,0., |_, _| {});
             assert!(e.accepted,"{}",e.reason);
             assert!((e.applied_offset_mm-truth).abs()<=pitch);
         }

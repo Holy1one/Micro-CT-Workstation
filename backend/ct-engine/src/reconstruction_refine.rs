@@ -154,7 +154,7 @@ fn percentile(values: &[f32], q: f32) -> f32 {
     *v.select_nth_unstable_by(i, f32::total_cmp).1
 }
 
-fn optimize(a: &Matrix, initial: &[f32], n: usize, iterations: usize) -> (Vec<f32>, f32) {
+fn optimize(a: &Matrix, initial: &[f32], n: usize, iterations: usize, mut report_iteration: impl FnMut(usize)) -> (Vec<f32>, f32) {
     let mut x = initial.to_vec();
     let row_sum: Vec<_> = a
         .rows
@@ -183,7 +183,7 @@ fn optimize(a: &Matrix, initial: &[f32], n: usize, iterations: usize) -> (Vec<f3
     for d in &mut diagonal {
         *d = (*d + 6. * beta).max(1e-8);
     }
-    for _ in 0..iterations {
+    for iteration in 0..iterations {
         let predicted = a.forward(&x);
         let residual: Vec<_> = predicted
             .iter()
@@ -219,6 +219,7 @@ fn optimize(a: &Matrix, initial: &[f32], n: usize, iterations: usize) -> (Vec<f3
         for i in 0..x.len() {
             x[i] -= 0.9 * gradient[i] / diagonal[i];
         }
+        report_iteration(iteration + 1);
     }
     (x, delta)
 }
@@ -281,6 +282,7 @@ pub(super) fn refine(
     gain: &[f32],
     dark_variance: &[f32],
     flat_variance: &[f32],
+    mut progress: impl FnMut(usize, usize),
 ) -> Report {
     let n = 64;
     let detector = 64;
@@ -317,6 +319,7 @@ pub(super) fn refine(
         rows: vec![0],
         ..Default::default()
     };
+    let work = selected.len() + report.iterations + 2;
     for (rank, &view) in selected.iter().enumerate() {
         for y in 0..detector {
             for x in 0..detector {
@@ -378,6 +381,7 @@ pub(super) fn refine(
                 a.validation.push(rank % 4 == 3);
             }
         }
+        progress(rank + 1, work);
     }
     if a.observed.len() < 1000 || !a.validation.iter().any(|&v| v) {
         return report;
@@ -388,13 +392,16 @@ pub(super) fn refine(
     }
     let initial = coarse(volume, source_n, n);
     let before = a.errors(&initial);
-    let (candidate, huber) = optimize(&a, &initial, n, report.iterations);
+    progress(selected.len() + 1, work);
+    let (candidate, huber) = optimize(&a, &initial, n, report.iterations,
+        |iteration| progress(selected.len() + 1 + iteration, work));
     let delta: Vec<_> = candidate.iter().zip(&initial).map(|(a, b)| a - b).collect();
     // Validate the actual prolonged result, not the unconstrained coarse
     // iterate: restriction after interpolation is not the identity operator.
     let mut proposed = volume.to_vec();
     prolong_add(&mut proposed, source_n, &delta, n);
     let after = a.errors(&coarse(&proposed, source_n, n));
+    progress(work, work);
     report.fit_before = before.0;
     report.validation_before = before.1;
     report.fit_after = after.0;
@@ -526,7 +533,7 @@ mod tests {
             .map(|(i, x)| x + ((i * 17 % 97) as f32 - 48.) * 0.0005 + 0.005)
             .collect();
         let before = a.errors(&initial);
-        let (after, _) = optimize(&a, &initial, n, 16);
+        let (after, _) = optimize(&a, &initial, n, 16, |_| {});
         let error = |v: &[f32]| {
             v.iter()
                 .zip(&truth)
@@ -557,7 +564,7 @@ mod tests {
     fn unsupported_input_keeps_original_signed_volume() {
         let mut v = vec![-0.02; 64usize.pow(3)];
         let old = v.clone();
-        let report = refine(&mut v, 64, &[], &[], &[], geometry(), &[], &[], &[]);
+        let report = refine(&mut v, 64, &[], &[], &[], geometry(), &[], &[], &[], |_, _| {});
         assert!(!report.accepted);
         assert_eq!(v, old);
     }
@@ -635,6 +642,7 @@ mod tests {
             &gain,
             &var,
             &var,
+            |_, _| {},
         );
         assert!(
             report.accepted,
@@ -664,6 +672,7 @@ mod tests {
             &gain,
             &var,
             &var,
+            |_, _| {},
         );
         assert!(!report.accepted);
         assert_eq!(rejected, original);

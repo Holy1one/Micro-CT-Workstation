@@ -342,7 +342,7 @@ pub struct Engine {
     reconstruction: Option<ReconstructionHandle>,
     reconstruction_method: Option<ReconstructionMethod>,
     reconstruction_status: &'static str,
-    reconstruction_percent: u8,
+    reconstruction_percent: f64,
     reconstruction_event_sequence:u64,
     reconstruction_message: String,
     reconstruction_cache_path: Option<String>,
@@ -433,7 +433,7 @@ impl Engine {
             reconstruction: None,
             reconstruction_method: None,
             reconstruction_status: "idle",
-            reconstruction_percent: 0,
+            reconstruction_percent: 0.0,
             reconstruction_event_sequence:0,
             reconstruction_message: String::new(),
             reconstruction_cache_path: None,
@@ -1080,7 +1080,7 @@ impl Engine {
                 self.scan_stage = "idle";
                 self.reconstruction_method = None;
                 self.reconstruction_status = "idle";
-                self.reconstruction_percent = 0;
+                self.reconstruction_percent = 0.0;
                 self.reconstruction_message.clear();
                 self.reconstruction_cache_path = None;
                 self.invalidate(Phase::Idle);
@@ -1132,7 +1132,7 @@ impl Engine {
                 self.scan_stage = "idle";
                 self.reconstruction_method = None;
                 self.reconstruction_status = "idle";
-                self.reconstruction_percent = 0;
+                self.reconstruction_percent = 0.0;
                 self.reconstruction_message.clear();
                 self.reconstruction_cache_path = None;
                 self.invalidate(Phase::Idle);
@@ -1419,7 +1419,7 @@ impl Engine {
                 match cached {
                     Ok(Some(result)) => {
                         self.reconstruction_status = "completed";
-                        self.reconstruction_percent = 100;
+                        self.reconstruction_percent = 100.0;
                         self.reconstruction_message = "重构已缓存".into();
                         self.reconstruction_cache_path = Some(result.cache_path.display().to_string());
                         return Ok(());
@@ -1435,7 +1435,7 @@ impl Engine {
                     .map_err(|error| { self.last_error = Some(error); "RECONSTRUCTION_START_FAILED" })?;
                 self.reconstruction = Some(handle);
                 self.reconstruction_status = "running";
-                self.reconstruction_percent = 0;
+                self.reconstruction_percent = 0.0;
                 self.reconstruction_message = "准备重构".into();
                 self.reconstruction_cache_path = None;
                 return Ok(());
@@ -2079,31 +2079,32 @@ impl Engine {
 
     fn sync_reconstruction(&mut self) {
         let Some(handle) = self.reconstruction.as_mut() else { return; };
+        let outcome = handle.try_finish();
         let progress = handle.progress();
-        let events=progress.events.iter().filter(|event|event.sequence>self.reconstruction_event_sequence).cloned().collect::<Vec<_>>();
-        let outcome=handle.try_finish();
-        self.reconstruction_status = if progress.status == "fault" { "failed" } else { progress.status };
-        self.reconstruction_percent = progress.percent;
+        self.reconstruction_percent = progress.percent.min(99.0);
         self.reconstruction_message = progress.message;
-        for event in events {
-            self.reconstruction_event_sequence=event.sequence;
-            self.log(if event.status=="fault"{"ERR"}else if event.status=="completed"{"PASS"}else{"INFO"},"reconstruction",&format!("{}% · {}",event.percent,event.message));
-            if let Some(log)=self.logs.first_mut(){log["timestamp"]=json!(event.timestamp);}
+        let last_sequence = self.reconstruction_event_sequence;
+        for event in progress.events.into_iter().filter(|event| event.sequence > last_sequence) {
+            self.reconstruction_event_sequence = event.sequence;
+            self.log("INFO", "reconstruction", &format!("{}% · {}", event.percent, event.message));
+            if let Some(log) = self.logs.first_mut() {
+                log["timestamp"] = json!(event.timestamp);
+            }
         }
         let Some(result) = outcome else { return; };
         self.reconstruction = None;
         match result {
             Ok(result) => {
-                if self.reconstruction_status!="completed"{self.log("PASS","reconstruction","重构完成");}
                 self.reconstruction_status = "completed";
-                self.reconstruction_percent = 100;
-                self.reconstruction_message = "重构完成".into();
+                self.reconstruction_percent = 100.0;
+                self.reconstruction_message = if result.cached { "重构已缓存" } else { "重构完成" }.into();
                 self.reconstruction_cache_path = Some(result.cache_path.display().to_string());
+                self.log("PASS", "reconstruction", if result.cached { "Verified reconstruction cache loaded" } else { "重构完成" });
             }
             Err(error) => {
-                if self.reconstruction_status!="failed"{self.log("ERR","reconstruction",&error);}
                 self.reconstruction_status = "failed";
-                self.reconstruction_message = error;
+                self.reconstruction_message.clone_from(&error);
+                self.log("ERR", "reconstruction", &error);
             }
         }
     }

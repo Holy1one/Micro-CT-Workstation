@@ -95,7 +95,7 @@ export function ReconstructionConsole({ ws, projectOperation = null, openingProj
   const canChoose = canEdit && (!completed || changing);
   const canStart = canChoose && method === "fdk" && reconstruction.methods.some(entry => entry.id === method && entry.enabled);
   const volumeControls = !loadingProject && completed && centerView === "reconstruction" && volumeReady && volume3DAvailable;
-  const percent = completed ? 100 : Math.max(0, Math.min(100, reconstruction.percent));
+  const percent = completed ? 100 : Math.max(0, Math.min(99, reconstruction.percent));
   const projectProgress = projectOperation?.progress;
   const loadDeterminate = Boolean(projectProgress && projectProgress.totalBytes > 0);
   const loadPercent = Math.max(0, Math.min(99, projectProgress?.percent || 0));
@@ -107,7 +107,7 @@ export function ReconstructionConsole({ ws, projectOperation = null, openingProj
     : "Verifying project files…";
   const title = loadingProject ? "Opening scan project…" : projectFailed ? "Scan project could not be opened" : projectCancelled ? "Project opening cancelled"
     : cardBlocked ? "Verified card import required"
-    : failed ? "Reconstruction failed" : running ? `Reconstructing · ${percent}%` : completed ? "Result cached" : reconstruction.unlocked ? "Ready to reconstruct" : noDataset ? "No scan project loaded" : "Awaiting sealed scan";
+    : failed ? "Reconstruction failed" : running ? `Reconstructing · ${percent}%` : completed ? (reconstruction.cachePath ? "Result cached" : "Preview simulation complete") : reconstruction.unlocked ? "Ready to reconstruct" : noDataset ? "No scan project loaded" : "Awaiting sealed scan";
   const selectedMethod = reconstruction.methods.find(entry => entry.id === method);
   const selectedReason = selectedMethod?.reason;
   const startReason = cardGateReason || (loadingProject ? "Validating project…" : stale ? "Control service unavailable" : busy ? "Task or device operation occupied" : running ? `Reconstructing · ${percent}%` : completed && !changing ? "Change method to reconstruct again" : pickingCalibration ? "Selecting…" : !reconstruction.unlocked ? reconstruction.message : selectedReason || (!canStart ? reconstruction.message : null));
@@ -171,7 +171,7 @@ export function ReconstructionConsole({ ws, projectOperation = null, openingProj
           <button className="recon-workspace__primary" disabled={!canStart} onClick={() => {
             setChanging(false);
             onStartReconstruction(method, { mode, ...(mode === "multicolor" && calibration ? { materialCalibrationPath: calibration } : {}) });
-          }}>{localize(loadingProject ? "Validating project…" : running ? `Reconstructing · ${percent}%` : completed && !changing ? "Reconstruction complete" : failed ? "Retry reconstruction" : cardBlocked ? "Import and verify card data first" : "Start reconstruction")}</button>
+          }}>{localize(loadingProject ? "Validating project…" : running ? `Reconstructing · ${percent}%` : completed && !changing ? (reconstruction.cachePath ? "Reconstruction complete" : "Preview simulation complete") : failed ? "Retry reconstruction" : cardBlocked ? "Import and verify card data first" : "Start reconstruction")}</button>
           {!canStart && startReason && <p className="recon-workspace__reason">{localize(englishDisplayText(startReason))}</p>}
           {(failed || changing) && <button className="recon-workspace__text-action" disabled={loadingProject} onClick={() => failed ? setDetails("reconstruction") : setChanging(false)}>{localize(failed ? "Error details…" : "Cancel method change")}</button>}
         </>}

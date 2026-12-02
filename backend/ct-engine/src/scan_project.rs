@@ -77,7 +77,7 @@ impl Engine {
                 engine.scan_angle_deg = None;
                 engine.reconstruction_method = None;
                 engine.reconstruction_status = "idle";
-                engine.reconstruction_percent = 0;
+                engine.reconstruction_percent = 0.0;
                 engine.reconstruction_message = "Project verified. Ready for offline reconstruction.".into();
                 engine.reconstruction_cache_path = None;
                 engine.reconstruction_event_sequence = 0;

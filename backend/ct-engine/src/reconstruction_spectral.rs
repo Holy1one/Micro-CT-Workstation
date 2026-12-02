@@ -154,11 +154,11 @@ pub fn cached_result(
 ) -> Result<Option<ReconstructionResult>, String> {
     let options = effective_options(scan, options)?;
     let (root, identity, _) = input_identity(scan, method, &options)?;
-    cached_result_root(scan,method,&root,&identity)
+    cached_result_root(scan, method, &root, &identity, None)
 }
 
-fn cached_result_root(scan:&Path,method:ReconstructionMethod,root:&Path,identity:&str)->Result<Option<ReconstructionResult>,String> {
-    let Some(result) = cached_result_at(scan, method, &root)? else {
+fn cached_result_root(scan:&Path,method:ReconstructionMethod,root:&Path,identity:&str, span: Option<ProgressSpan<'_>>)->Result<Option<ReconstructionResult>,String> {
+    let Some(result) = cached_result_at(scan, method, root, span.map(|work| work.sub(0.0, 0.35)))? else {
         return Ok(None);
     };
     let report: serde_json::Value =
@@ -167,6 +167,7 @@ fn cached_result_root(scan:&Path,method:ReconstructionMethod,root:&Path,identity
     if report["identity"].as_str() != Some(identity) {
         return Ok(None);
     }
+    let mut artifacts = Vec::new();
     for entry in report["artifacts"]
         .as_array()
         .ok_or("spectral artifact manifest missing")?
@@ -185,7 +186,18 @@ fn cached_result_root(scan:&Path,method:ReconstructionMethod,root:&Path,identity
         let expected = entry["sha256"]
             .as_str()
             .ok_or("spectral artifact hash missing")?;
-        if hash_file(&path)?.1 != expected {
+        artifacts.push((canonical, expected));
+    }
+    let mut bytes = span.map(|work| {
+        let total = artifacts.iter().filter_map(|(path, _)| fs::metadata(path).ok()).map(|meta| meta.len()).sum();
+        ByteProgress::new(work.sub(0.35, 1.0), total, "Verifying cached reconstruction")
+    });
+    for (path, expected) in artifacts {
+        let (_, actual) = match &mut bytes {
+            Some(bytes) => bytes.hash(&path)?,
+            None => hash_file(&path)?,
+        };
+        if actual != expected {
             return Ok(None);
         }
     }
@@ -264,7 +276,7 @@ fn reference_stats(
     screen: &ScreenMap,
     mirror: bool,
     calibration: Option<&material::Calibration>,
-    progress: &Mutex<ReconstructionProgress>,
+    work: ProgressSpan<'_>,
     label: &str,
 ) -> Result<[preprocessing::ReferenceStats; 3], String> {
     let len = DETECTOR_N * DETECTOR_N;
@@ -275,12 +287,12 @@ fn reference_stats(
         });
     let mut invalid: [Vec<bool>; 3] = std::array::from_fn(|_| vec![false; len]);
     for (k, frame) in frames.iter().enumerate() {
-        let image = channels::decode(&verified_path(
-            scan,
-            &frame.path,
-            frame.bytes,
-            &frame.sha256,
-        )?)?;
+        let total = frames.len() as f64;
+        let span = work.sub(k as f64 / total, (k + 1) as f64 / total);
+        let message = format!("{label} {}/{}", k + 1, frames.len());
+        let mut bytes = ByteProgress::new(span.sub(0.0, 0.25), frame.bytes, &message);
+        let image = channels::decode(&verified_path_reporting(scan, &frame.path, frame.bytes,
+            &frame.sha256, |n| bytes.advance(n))?)?;
         let mut sampled = channels::sample(&image, screen, mirror)?;
         register_blue(&mut sampled, calibration);
         for b in 0..3 {
@@ -291,12 +303,7 @@ fn reference_stats(
                 stats[b].variance[i] += delta * (sampled.values[b][i] - stats[b].mean[i]);
             }
         }
-        set_progress(
-            progress,
-            "running",
-            5 + k as u8,
-            &format!("{label} {}/{}", k + 1, frames.len()),
-        );
+        span.report(1, 1, &message);
     }
     for b in 0..3 {
         for i in 0..len {
@@ -388,13 +395,14 @@ fn prepare(
         }
         write_float_file(&roots[b].join("repaired-flat.f32le"), &automatic.flat[b].mean)?;
     }
+    let work = ProgressSpan::new(progress, 29.0, 48.0);
     for frame in &manifest.frames {
-        let image = channels::decode(&verified_path(
-            scan,
-            &frame.path,
-            frame.bytes,
-            &frame.sha256,
-        )?)?;
+        let total = manifest.frames.len() as f64;
+        let span = work.sub((frame.index - 1) as f64 / total, frame.index as f64 / total);
+        let message = format!("Linear RGB correction {}/{}", frame.index, manifest.frames.len());
+        let mut bytes = ByteProgress::new(span.sub(0.0, 0.25), frame.bytes, &message);
+        let image = channels::decode(&verified_path_reporting(scan, &frame.path, frame.bytes,
+            &frame.sha256, |n| bytes.advance(n))?)?;
         let mut sampled = channels::sample(&image, screen, manifest.geometry.mirror_x)?;
         register_blue(&mut sampled, calibration);
         for b in 0..3 {
@@ -421,21 +429,16 @@ fn prepare(
             estimates[b].write_all(&correction.estimated).map_err(io_error)?;
             quality[b].push(correction.quality);
         }
-        set_progress(
-            progress,
-            "running",
-            (15 + frame.index as usize * 30 / manifest.frames.len()) as u8,
-            &format!(
-                "Linear RGB correction {}/{}",
-                frame.index,
-                manifest.frames.len()
-            ),
-        );
+        span.report(1, 1, &message);
     }
     for writer in writers.iter_mut().chain(masks.iter_mut()).chain(estimates.iter_mut()) {
         writer.flush().map_err(io_error)?;
         writer.get_ref().sync_all().map_err(io_error)?;
     }
+    let total = roots.iter().map(|root| file_bytes(root,
+        &["estimated-rays.bin", "projections.f32le", "detector-quality.bin"])).sum();
+    let mut verify = ByteProgress::new(ProgressSpan::new(progress, 48.0, 50.0), total,
+        "Verifying prepared projections");
     for b in 0..3 {
         write_json(
             &roots[b].join("preprocessing.json"),
@@ -447,9 +450,9 @@ fn prepare(
                 "noiseFloor":"dark measured variance; censored samples retained for display, excluded from quantitative colour confidence",
                 "automaticDefects":"../detector-defects.json; reference-only colour-independent detection, local same-channel gain interpolation; raw invalid-data gate unchanged",
                 "qualityFlags":{"0":"outside","1":"measured","2":"noise censored","3":"original reference missing","4":"original saturated","5":"measured low gain","6":"reference repaired","7":"sensor interpolated"},
-                "estimatedRays":{"path":"estimated-rays.bin","0":"unmodified","1":"reference repaired","2":"projection interpolated","sha256":hash_file(&roots[b].join("estimated-rays.bin"))?.1},
-                "projectionSha256":hash_file(&roots[b].join("projections.f32le"))?.1,
-                "qualitySha256":hash_file(&roots[b].join("detector-quality.bin"))?.1
+                "estimatedRays":{"path":"estimated-rays.bin","0":"unmodified","1":"reference repaired","2":"projection interpolated","sha256":verify.hash(&roots[b].join("estimated-rays.bin"))?.1},
+                "projectionSha256":verify.hash(&roots[b].join("projections.f32le"))?.1,
+                "qualitySha256":verify.hash(&roots[b].join("detector-quality.bin"))?.1
             }),
         )?;
     }
@@ -483,10 +486,12 @@ fn automatic_window(volume:&[f32])->(f32,f32) {
 
 fn finish_automatic(request:&ReconstructionRequest,manifest:&Manifest,manifest_hash:&str,
     child:&Path,axis:&preprocessing::AxisEstimate,iterative:bool,
-    progress:&Mutex<ReconstructionProgress>)->Result<(),String> {
+    work: ProgressSpan<'_>)->Result<(),String> {
     let mut volume=floats(&child.join("volume.f32le"))?;
     if iterative {
-        set_progress(progress,"running",95,"Validating cone-beam PWLS-Huber correction");
+        let refine = work.sub(0.0, 0.7);
+        let message = "Validating cone-beam PWLS-Huber correction";
+        refine.report(0, 1, message);
         let stack=floats(&child.join("projections.f32le"))?;
         let flags=fs::read(child.join("detector-quality.bin")).map_err(io_error)?;
         let dark=floats(&child.join("dark-crop.f32le"))?;
@@ -498,7 +503,8 @@ fn finish_automatic(request:&ReconstructionRequest,manifest:&Manifest,manifest_h
         let report=refinement::refine(&mut volume,VOLUME_N,&stack,&flags,&angles,
             refinement::Geometry{sod:g.sod_mm,sdd:g.sod_mm+g.object_to_detector_mm,
                 width:g.detector_width_mm,offset_u:axis.applied_offset_mm,offset_v:g.center_offset_y_mm},
-            &gain,&floats(&child.join("dark-variance.f32le"))?,&floats(&child.join("flat-variance.f32le"))?);
+            &gain,&floats(&child.join("dark-variance.f32le"))?,&floats(&child.join("flat-variance.f32le"))?,
+            |done, total| refine.report(done as u64, total as u64, message));
         write_json(&child.join("refinement.json"),&report)?;
         if report.accepted {
             fs::copy(child.join("volume.f32le"),child.join("fdk-baseline.f32le")).map_err(io_error)?;
@@ -506,12 +512,13 @@ fn finish_automatic(request:&ReconstructionRequest,manifest:&Manifest,manifest_h
             let selection=BackendSelection{name:meta.backend,cpu_estimated_ms:meta.cpu_estimated_ms,
                 gpu_estimated_ms:meta.gpu_estimated_ms,reason:meta.backend_selection};
             persist_result(&request.scan_dir,child,manifest,manifest_hash.into(),&volume,
-                &fs::read(child.join("coverage.bin")).map_err(io_error)?,meta.spacing_mm[0],request.method,&selection)?;
+                &fs::read(child.join("coverage.bin")).map_err(io_error)?,meta.spacing_mm[0],request.method,&selection, work.sub(0.7, 0.95))?;
         }
     } else {
         write_json(&child.join("refinement.json"),&serde_json::json!({"accepted":false,
             "reason":"automatic iterative correction is limited to uncalibrated monochrome; shared multi-band quantitative model retained"}))?;
     }
+    work.sub(0.95, 1.0).report(0, 1, "Preparing reconstruction preview");
     let (window_min,window_max)=automatic_window(&volume);
     write_bytes_durable(&child.join("preview.bin"),&full_volume_preview(&volume,VOLUME_N,PREVIEW_N,window_min,window_max)?)?;
     let mut meta:CacheMetadata=serde_json::from_reader(File::open(child.join("result.json")).map_err(io_error)?).map_err(|e|e.to_string())?;
@@ -530,12 +537,13 @@ pub(super) fn reconstruct(
     if request.method != ReconstructionMethod::Fdk {
         return Err("colour reconstruction currently requires validated FDK".into());
     }
+    set_progress(progress, 1.0, "核对扫描数据");
     let options = effective_options(&request.scan_dir, options)?;
-    if let Some(result) = cached_result(&request.scan_dir, request.method, &options)? {
+    let (root, identity, calibration) = input_identity(&request.scan_dir, request.method, &options)?;
+    if let Some(result) = cached_result_root(&request.scan_dir, request.method, &root, &identity,
+        Some(ProgressSpan::new(progress, 1.0, 9.0)))? {
         return Ok(result);
     }
-    let (root, identity, calibration) =
-        input_identity(&request.scan_dir, request.method, &options)?;
     reconstruct_fresh(request,options,progress,root,identity,calibration)
 }
 
@@ -546,25 +554,27 @@ fn reconstruct_fresh(request:&ReconstructionRequest,options:Options,progress:&Mu
         fs::remove_file(root.join("result.json")).map_err(io_error)?;
     }
     let (manifest, manifest_hash) = read_manifest(&request.scan_dir)?;
-    let load = |f: &ReferenceFrame| {
-        channels::decode(&verified_path(
-            &request.scan_dir,
-            &f.path,
-            f.bytes,
-            &f.sha256,
-        )?)
+    let first_dark = &manifest.references.pre_dark[0];
+    let first_flat = &manifest.references.pre_flat[0];
+    let mut verification = ByteProgress::new(ProgressSpan::new(progress, 9.0, 12.0),
+        first_dark.bytes + first_flat.bytes, "核对扫描数据");
+    let mut load = |f: &ReferenceFrame| {
+        channels::decode(&verified_path_reporting(&request.scan_dir, &f.path, f.bytes,
+            &f.sha256, |bytes| verification.advance(bytes))?)
     };
-    let screen = channels::screen(
-        &load(&manifest.references.pre_flat[0])?,
-        &load(&manifest.references.pre_dark[0])?,
-    )?;
+    let flat_image = load(first_flat)?;
+    set_progress(progress, 11.0, "Locating detector screen");
+    let dark_image = load(first_dark)?;
+    set_progress(progress, 12.5, "Locating detector screen");
+    let screen = channels::screen(&flat_image, &dark_image)?;
+    drop((flat_image, dark_image));
     let dark = reference_stats(
         &request.scan_dir,
         &manifest.references.pre_dark,
         &screen,
         manifest.geometry.mirror_x,
         calibration.as_ref(),
-        progress,
+        ProgressSpan::new(progress, 13.0, 18.5),
         "Dark reference",
     )?;
     let flat = reference_stats(
@@ -573,20 +583,26 @@ fn reconstruct_fresh(request:&ReconstructionRequest,options:Options,progress:&Mu
         &screen,
         manifest.geometry.mirror_x,
         calibration.as_ref(),
-        progress,
+        ProgressSpan::new(progress, 18.5, 24.0),
         "Flat reference",
     )?;
-    set_progress(progress,"running",15,"Detecting reference defects and preserving support boundaries");
+    set_progress(progress, 24.0, "Detecting reference defects and preserving support boundaries");
     let mut automatic = defects::detect(&dark,&flat,DETECTOR_N);
     let mut probes=Vec::new();
     let probe_count=manifest.frames.len().min(12);
     for k in 0..probe_count {
         let frame=&manifest.frames[k*manifest.frames.len()/probe_count];
-        let image=channels::decode(&verified_path(&request.scan_dir,&frame.path,frame.bytes,&frame.sha256)?)?;
+        let work = ProgressSpan::new(progress, 24.0, 28.0);
+        let span = work.sub(k as f64 / probe_count as f64, (k + 1) as f64 / probe_count as f64);
+        let message = format!("Checking reference defects {}/{}", k + 1, probe_count);
+        let mut bytes = ByteProgress::new(span.sub(0.0, 0.25), frame.bytes, &message);
+        let image = channels::decode(&verified_path_reporting(&request.scan_dir, &frame.path,
+            frame.bytes, &frame.sha256, |n| bytes.advance(n))?)?;
         let mut sample=channels::sample(&image,&screen,manifest.geometry.mirror_x)?;
         register_blue(&mut sample,calibration.as_ref());
         for b in 0..3 {for i in 0..DETECTOR_N*DETECTOR_N {if sample.saturated[b][i] {sample.values[b][i]=f32::NAN;}}}
         probes.push(sample.values);
+        span.report(1, 1, &message);
     }
     defects::confirm_persistent_gain(&mut automatic,&dark,&flat,&probes,DETECTOR_N);
     drop(probes);
@@ -641,6 +657,7 @@ fn reconstruct_fresh(request:&ReconstructionRequest,options:Options,progress:&Mu
         progress,
     )?;
     let primary = root.join(selected.id());
+    set_progress(progress, 50.25, "Loading projections for axis calibration");
     let stack = floats(&primary.join("projections.f32le"))?;
     let angles: Vec<_> = manifest
         .frames
@@ -654,6 +671,8 @@ fn reconstruct_fresh(request:&ReconstructionRequest,options:Options,progress:&Mu
         })
         .collect();
     let pitch = manifest.geometry.detector_width_mm * SCREEN_CROP_SCALE / DETECTOR_N as f64;
+    let axis_work = ProgressSpan::new(progress, 51.0, 54.0);
+    axis_work.report(0, 1, "Calibrating rotation axis");
     let axis = preprocessing::estimate_axis_extended(
         &stack,
         &angles,
@@ -661,10 +680,14 @@ fn reconstruct_fresh(request:&ReconstructionRequest,options:Options,progress:&Mu
         manifest.geometry.sod_mm + manifest.geometry.object_to_detector_mm,
         manifest.geometry.center_offset_x_mm,
         manifest.geometry.center_offset_y_mm,
+        |done, total| axis_work.report(done as u64, total as u64, "Calibrating rotation axis"),
     );
     drop(stack);
     let axis_bytes = serde_json::to_vec(&axis).map_err(|e| e.to_string())?;
-    for band in &bands {
+    let band_work = ProgressSpan::new(progress, 54.0, if calibration.is_some() { 78.0 } else { 94.0 });
+    for (index, band) in bands.iter().enumerate() {
+        let count = bands.len() as f64;
+        let work = band_work.sub(index as f64 / count, (index + 1) as f64 / count);
         let child = root.join(band.id());
         let shared_axis = serde_json::from_slice(&axis_bytes).map_err(|e| e.to_string())?;
         reconstruct_prepared(
@@ -677,10 +700,12 @@ fn reconstruct_fresh(request:&ReconstructionRequest,options:Options,progress:&Mu
             &child,
             &child.join("projections.f32le"),
             Some(shared_axis),
+            work.sub(0.0, 0.8),
         )?;
         finish_automatic(request,&manifest,&manifest_hash,&child,&axis,
-            options.mode==Mode::Monochrome && calibration.is_none(),progress)?;
+            options.mode==Mode::Monochrome && calibration.is_none(),work.sub(0.8, 1.0))?;
     }
+    band_work.report(1, 1, "Assembling reconstructed results");
     // Do not expose a primary-only seal while additional artifacts are pending.
     copy_primary(&primary, &root)?;
     let mut material_report = serde_json::Value::Null;
@@ -692,15 +717,16 @@ fn reconstruct_fresh(request:&ReconstructionRequest,options:Options,progress:&Mu
             &root,
             calibration,
             &axis_bytes,
-            progress,
+            ProgressSpan::new(progress, 78.0, 94.0),
         )?;
     }
+    set_progress(progress, 94.0, "Assembling reconstructed results");
     if options.mode == Mode::Multicolor {
         colour_preview(&root, &observations, calibration.as_ref())?;
     }
-    let mut artifacts = Vec::new();
+    let mut paths = Vec::new();
     for name in ["detector-defects.bin","detector-defects.json","persistent-gain.bin"] {
-        artifacts.push(serde_json::json!({"path":name,"sha256":hash_file(&root.join(name))?.1}));
+        paths.push(name.to_owned());
     }
     for band in &bands {
         for name in [
@@ -719,26 +745,23 @@ fn reconstruct_fresh(request:&ReconstructionRequest,options:Options,progress:&Mu
             "flat-variance.f32le",
         ] {
             let relative = format!("{}/{}", band.id(), name);
-            artifacts.push(
-                serde_json::json!({"path":relative,"sha256":hash_file(&root.join(&relative))?.1}),
-            );
+            paths.push(relative);
         }
         let baseline=format!("{}/fdk-baseline.f32le",band.id());
         if root.join(&baseline).is_file() {
-            artifacts.push(serde_json::json!({"path":baseline,"sha256":hash_file(&root.join(&baseline))?.1}));
+            paths.push(baseline);
         }
     }
     if options.mode == Mode::Multicolor {
         for name in ["multicolor-preview.bin", "multicolor-preview.json"] {
-            artifacts
-                .push(serde_json::json!({"path":name,"sha256":hash_file(&root.join(name))?.1}));
+            paths.push(name.to_owned());
         }
     }
     if calibration.is_some() {
         for basis in ["basis-a", "basis-b"] {
             for name in ["volume.f32le", "coverage.bin", "result.json"] {
                 let relative = format!("{basis}/{name}");
-                artifacts.push(serde_json::json!({"path":relative,"sha256":hash_file(&root.join(&relative))?.1}));
+                paths.push(relative);
             }
         }
     }
@@ -752,9 +775,15 @@ fn reconstruct_fresh(request:&ReconstructionRequest,options:Options,progress:&Mu
             "material-density-scale.f32le",
             "material-matching.json",
         ] {
-            artifacts
-                .push(serde_json::json!({"path":name,"sha256":hash_file(&root.join(name))?.1}));
+            paths.push(name.to_owned());
         }
+    }
+    let total = paths.iter().filter_map(|name| fs::metadata(root.join(name)).ok()).map(|meta| meta.len()).sum();
+    let mut verify = ByteProgress::new(ProgressSpan::new(progress, 95.0, 97.0), total,
+        "Sealing reconstructed artifacts");
+    let mut artifacts = Vec::with_capacity(paths.len());
+    for path in paths {
+        artifacts.push(serde_json::json!({"path":path,"sha256":verify.hash(&root.join(&path))?.1}));
     }
     write_json(
         &root.join("spectral.json"),
@@ -781,8 +810,11 @@ fn reconstruct_fresh(request:&ReconstructionRequest,options:Options,progress:&Mu
         return Err("manifest changed before colour result publication".into());
     }
     fs::rename(root.join("result.json.pending"), root.join("result.json")).map_err(io_error)?;
-    cached_result_root(&request.scan_dir, request.method, &root,&identity)?
-        .ok_or("colour result failed final integrity verification".into())
+    let mut result = cached_result_root(&request.scan_dir, request.method, &root, &identity,
+        Some(ProgressSpan::new(progress, 97.0, 99.0)))?
+        .ok_or("colour result failed final integrity verification")?;
+    result.cached = false;
+    Ok(result)
 }
 
 fn decompose(
@@ -792,7 +824,7 @@ fn decompose(
     root: &Path,
     calibration: &material::Calibration,
     axis: &[u8],
-    progress: &Mutex<ReconstructionProgress>,
+    work: ProgressSpan<'_>,
 ) -> Result<serde_json::Value, String> {
     let green = floats(&root.join("green/projections.f32le"))?;
     let blue = floats(&root.join("blue/projections.f32le"))?;
@@ -803,7 +835,12 @@ fn decompose(
     let mut accepted = 0usize;
     let mut candidates = 0usize;
     let mut max_condition = 0f64;
+    let inversion = work.sub(0.0, 0.2);
+    let rays_per_frame = DETECTOR_N * DETECTOR_N;
     for i in 0..green.len() {
+        if i % rays_per_frame == 0 {
+            inversion.report(i as u64, green.len() as u64, "Decomposing material projections");
+        }
         if !matches!(gm[i], 1 | 5) || !matches!(bm[i], 1 | 5) {
             continue;
         }
@@ -831,7 +868,7 @@ fn decompose(
         )?;
         reconstruct_prepared(
             request,
-            progress,
+            work.state,
             true,
             None,
             manifest,
@@ -839,6 +876,7 @@ fn decompose(
             &child,
             &child.join("projections.f32le"),
             Some(serde_json::from_slice(axis).map_err(|e| e.to_string())?),
+            work.sub(0.2 + b as f64 * 0.38, 0.58 + b as f64 * 0.38),
         )?;
     }
     let matching = if let Some(library) = &calibration.material_library {
@@ -1012,7 +1050,7 @@ mod tests {
         assert!(!root.join("result.json").exists(),"keep existing evidence");
         let options=effective_options(&scan,&Options::default()).unwrap();
         let (_,identity,cal)=input_identity(&scan,ReconstructionMethod::Fdk,&options).unwrap();
-        let progress=Arc::new(Mutex::new(ReconstructionProgress{status:"running",percent:0,message:String::new(),events:Vec::new()}));
+        let progress=Arc::new(Mutex::new(ReconstructionProgress::new()));
         let monitor=Arc::clone(&progress);let done=Arc::new(AtomicBool::new(false));let stop=Arc::clone(&done);
         let reporter=thread::spawn(move || {while !stop.load(Ordering::Relaxed) {
             {let p=monitor.lock().unwrap();println!("{}% {}",p.percent,p.message);}

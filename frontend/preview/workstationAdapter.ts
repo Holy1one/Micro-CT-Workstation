@@ -73,6 +73,7 @@ export class WorkstationAdapter implements EngineAdapter {
   private revision = 0;
   private earlyRelease = true;
   private snapshotSequence = 0;
+  private reconstructionStartedAt: number | null = null;
   private controls?: PreviewDeviceControls;
   private get nativeControls(): PreviewDeviceControls { return this.controls ??= new PreviewDeviceControls(this.workflow); }
   private scanFlow: ScanFlowView = {
@@ -236,9 +237,17 @@ export class WorkstationAdapter implements EngineAdapter {
         this.scanFlow.stage = "stopped";
         if (["scanning", "paused", "finishing"].includes(wf.phase)) await wf.stop();
         break;
-      case "start_reconstruction":
-        wf.recordEvent("ERR","reconstruction","NO HARDWARE · browser preview has no acquired NEF dataset to reconstruct");
-        throw new Error("Browser preview has no acquired NEF files to reconstruct");
+      case "start_reconstruction": {
+        if (!this.hasSimulatedScan()) {
+          wf.recordEvent("ERR", "reconstruction", "NO HARDWARE · browser preview has no acquired NEF dataset to reconstruct");
+          throw new Error("Browser preview has no acquired NEF files to reconstruct");
+        }
+        if (command.method !== "fdk") throw new Error("RECONSTRUCTION_METHOD_UNAVAILABLE");
+        this.requirePreparationAccess();
+        this.reconstructionStartedAt = performance.now();
+        wf.recordEvent("INFO", "reconstruction", "Simulating reconstruction progress");
+        break;
+      }
       case "pause":
         wf.pause();
         break;
@@ -328,6 +337,7 @@ export class WorkstationAdapter implements EngineAdapter {
     if(compare&&(!this.frozenCamera||this.frozenCamera!==this.nativeControls.profileEvidence())){this.workflow.preflightPassed=false;throw new Error("CAPTURE_PROFILE_MISMATCH");}
   }
   private requirePreparationAccess(): void {
+    if (this.reconstructionStartedAt !== null && this.reconstructionPercent() < 100) throw new Error("DEVICE_CONTROL_LOCKED");
     if(this.nativeControls.busy||this.workflow.preflightRunning||this.workflow.preparationOccupied||["preDark","preFlat"].includes(this.scanFlow.stage))throw new Error("DEVICE_CONTROL_LOCKED");
     if (["scanning", "paused", "finishing", "stopping"].includes(this.workflow.phase)
         || this.nativeControls.snapshot().taskLock.locked) throw new Error("TASK_OCCUPIES_PREPARATION");
@@ -378,10 +388,22 @@ export class WorkstationAdapter implements EngineAdapter {
     }
   }
 
+  private hasSimulatedScan(): boolean {
+    const { phase, captured, params } = this.workflow;
+    return this.scanFlow.stage === "completed" && phase === "completed"
+      && captured === params.projectionCount && captured >= 3;
+  }
+
+  private reconstructionPercent(): number {
+    if (this.reconstructionStartedAt === null) return 0;
+    return Math.min(100, Math.floor((performance.now() - this.reconstructionStartedAt) / 80));
+  }
+
   // ------------------------------------------------------------ view mapping
 
   private buildSnapshot(): EngineSnapshot {
     this.refreshScanFlow();
+    if (!this.hasSimulatedScan()) this.reconstructionStartedAt = null;
     const wf = this.workflow;
     const ws = this.buildWorkstationView();
     const rb = wf.source.readback();
@@ -620,18 +642,23 @@ export class WorkstationAdapter implements EngineAdapter {
                 ? `COMPLETE  ${total} / ${total} captured · ${fixed2(angle)}° · simulated projections only · NO FILES WRITTEN`
                 : `READY  ${total} views · ${fixed2(step)}°/view · ${captured} / ${total} captured · queue idle · awaiting operator`;
 
+    const simulationAvailable = this.hasSimulatedScan();
+    const reconstructionPercent = this.reconstructionPercent();
+    const simulationComplete = reconstructionPercent === 100;
     return {
       scanFlow: { ...this.scanFlow, references: { ...this.scanFlow.references } },
       reconstruction: {
-        unlocked: false,
-        methods: (["fdk", "sirt", "cgls"] as const).map((id) => ({
-          id, label: id.toUpperCase(), enabled: false,
-          reason: "Browser preview has no acquired RAW dataset",
-        })),
-        selectedMethod: null,
-        status: "idle",
-        percent: 0,
-        message: "No production reconstruction is available in browser preview",
+        unlocked: simulationAvailable,
+        methods: (["fdk", "sirt", "cgls"] as const).map((id) => {
+          const enabled = simulationAvailable && id === "fdk";
+          return { id, label: id.toUpperCase(), enabled, reason: enabled ? null : "Browser preview has no acquired RAW dataset" };
+        }),
+        selectedMethod: this.reconstructionStartedAt === null ? null : "fdk",
+        status: this.reconstructionStartedAt === null ? "idle" : simulationComplete ? "completed" : "running",
+        percent: reconstructionPercent,
+        message: simulationAvailable
+          ? simulationComplete ? "Preview simulation complete" : "Simulating reconstruction progress"
+          : "No production reconstruction is available in browser preview",
         cachePath: null,
       },
       dataState,

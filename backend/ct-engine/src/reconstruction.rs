@@ -87,17 +87,50 @@ pub struct ReconstructionRequest {
 #[derive(Clone, Debug)]
 pub struct ReconstructionProgress {
     pub status: &'static str,
-    pub percent: u8,
+    pub percent: f64,
+    last_event_at: Instant,
     pub message: String,
     pub events: Vec<ReconstructionEvent>,
 }
 
-#[derive(Clone,Debug)]
-pub struct ReconstructionEvent { pub sequence:u64,pub timestamp:String,pub status:&'static str,pub percent:u8,pub message:String }
+impl ReconstructionProgress {
+    fn new() -> Self {
+        Self {
+            status: "running",
+            percent: 0.0,
+            message: "准备重构".into(),
+            last_event_at: Instant::now(),
+            events: Vec::new(),
+        }
+    }
+
+    fn finish(&mut self, result: &Result<ReconstructionResult, String>) {
+        match result {
+            Ok(result) => {
+                self.status = "completed";
+                self.percent = 100.0;
+                self.message = if result.cached { "重构已缓存" } else { "重构完成" }.into();
+            }
+            Err(error) => {
+                self.status = "fault";
+                self.message.clone_from(error);
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ReconstructionEvent {
+    pub sequence: u64,
+    pub timestamp: String,
+    pub percent: u8,
+    pub message: String,
+}
 
 #[derive(Clone, Debug)]
 pub struct ReconstructionResult {
     pub method: ReconstructionMethod,
+    pub cached: bool,
     pub cache_path: PathBuf,
     pub volume_path: PathBuf,
     pub preview_path: PathBuf,
@@ -124,10 +157,7 @@ impl ReconstructionHandle {
         if !available_methods().iter().any(|entry| entry.method == request.method && entry.enabled) {
             return Err(format!("{} is not available", request.method.id()));
         }
-        let progress = Arc::new(Mutex::new(ReconstructionProgress {
-            status: "running", percent: 0, message: "准备重构".into(),
-            events:vec![ReconstructionEvent{sequence:1,timestamp:crate::timestamp(),status:"running",percent:0,message:"准备重构".into()}],
-        }));
+        let progress = Arc::new(Mutex::new(ReconstructionProgress::new()));
         let worker_progress = Arc::clone(&progress);
         let (sender, outcome) = mpsc::channel();
         let worker = thread::Builder::new().name("ct-reconstruction".into())
@@ -138,12 +168,9 @@ impl ReconstructionHandle {
                         None => reconstruct(&request, &worker_progress),
                     }
                 })).unwrap_or_else(|_| Err("reconstruction worker panicked".into()));
-                match &result {
-                    Ok(_) => set_progress(&worker_progress, "completed", 100, "重构完成"),
-                    Err(error) => {
-                        let percent = worker_progress.lock().expect("reconstruction progress mutex poisoned").percent;
-                        set_progress(&worker_progress, "fault", percent, error);
-                    }
+                {
+                    let mut state = worker_progress.lock().expect("reconstruction progress mutex poisoned");
+                    state.finish(&result);
                 }
                 let _ = sender.send(result);
             }).map_err(|error| format!("could not start reconstruction: {error}"))?;
@@ -171,16 +198,78 @@ impl ReconstructionHandle {
     }
 }
 
-fn set_progress(progress: &Mutex<ReconstructionProgress>, status: &'static str, percent: u8, message: &str) {
+fn set_progress(progress: &Mutex<ReconstructionProgress>, percent: f64, message: &str) {
     let mut state = progress.lock().expect("reconstruction progress mutex poisoned");
-    if state.status!=status||state.percent!=percent||state.message!=message {
-        let sequence=state.events.last().map(|event|event.sequence+1).unwrap_or(1);
-        state.events.push(ReconstructionEvent{sequence,timestamp:crate::timestamp(),status,percent,message:message.into()});
-        if state.events.len()>256{state.events.remove(0);}
+    state.percent = state.percent.max((percent * 100.0).floor() / 100.0).min(99.0);
+    if state.message != message {
+        message.clone_into(&mut state.message);
     }
-    state.status = status;
-    state.percent = percent;
-    state.message = message.into();
+    let logged_percent = state.percent as u8;
+    let previous = state.events.last();
+    let now = Instant::now();
+    if logged_percent > previous.map_or(0, |event| event.percent)
+        && now.duration_since(state.last_event_at) >= Duration::from_millis(100)
+    {
+        let sequence = previous.map_or(1, |event| event.sequence + 1);
+        state.events.push(ReconstructionEvent {
+            sequence, timestamp: crate::timestamp(), percent: logged_percent, message: message.into(),
+        });
+        state.last_event_at = now;
+    }
+}
+
+/// A bounded share of the job, advanced only when work is measured.
+#[derive(Clone, Copy)]
+struct ProgressSpan<'a> {
+    state: &'a Mutex<ReconstructionProgress>,
+    start: f64,
+    end: f64,
+}
+
+impl<'a> ProgressSpan<'a> {
+    fn new(state: &'a Mutex<ReconstructionProgress>, start: f64, end: f64) -> Self {
+        Self { state, start, end }
+    }
+
+    fn sub(self, start: f64, end: f64) -> Self {
+        let width = self.end - self.start;
+        Self::new(self.state, self.start + start * width, self.start + end * width)
+    }
+
+    fn remaining(self) -> Self {
+        let current = self.state.lock().expect("reconstruction progress mutex poisoned").percent;
+        Self::new(self.state, current.clamp(self.start, self.end), self.end)
+    }
+
+    fn report(self, done: u64, total: u64, message: &str) {
+        let fraction = done.min(total) as f64 / total.max(1) as f64;
+        set_progress(self.state, self.start + (self.end - self.start) * fraction, message);
+    }
+}
+
+/// Hash several files in one span, with the same 64 KiB read accounting as project validation.
+struct ByteProgress<'a> {
+    span: ProgressSpan<'a>,
+    done: u64,
+    total: u64,
+    message: &'a str,
+}
+
+impl<'a> ByteProgress<'a> {
+    fn new(span: ProgressSpan<'a>, total: u64, message: &'a str) -> Self {
+        span.report(0, total, message);
+        Self { span, done: 0, total, message }
+    }
+
+    fn advance(&mut self, bytes: u64) -> Result<(), String> {
+        self.done += bytes;
+        self.span.report(self.done, self.total, self.message);
+        Ok(())
+    }
+
+    fn hash(&mut self, path: &Path) -> Result<(u64, String), String> {
+        hash_file_reporting(path, |bytes| self.advance(bytes))
+    }
 }
 
 #[derive(Deserialize)]
@@ -313,21 +402,31 @@ fn cache_dir(scan_dir: &Path, method: ReconstructionMethod) -> PathBuf {
 
 pub fn cached_result(scan_dir: &Path, method: ReconstructionMethod) -> Result<Option<ReconstructionResult>, String> {
     let root = cache_dir(scan_dir, method);
-    cached_result_at(scan_dir, method, &root)
+    cached_result_at(scan_dir, method, &root, None)
 }
 
-fn cached_result_at(scan_dir: &Path, method: ReconstructionMethod, root: &Path) -> Result<Option<ReconstructionResult>, String> {
+fn cached_result_at(scan_dir: &Path, method: ReconstructionMethod, root: &Path, span: Option<ProgressSpan<'_>>) -> Result<Option<ReconstructionResult>, String> {
     let metadata_path = root.join("result.json");
     if !metadata_path.is_file() { return Ok(None); }
     let Ok(meta) = serde_json::from_reader::<_, CacheMetadata>(
         File::open(&metadata_path).map_err(io_error)?) else { return Ok(None); };
     if meta.schema_version != CACHE_SCHEMA || meta.method != method { return Ok(None); }
+    let mut bytes = span.map(|span| {
+        let total = file_bytes(scan_dir, &["manifest.json"]) + file_bytes(root, &[
+            "preprocessing.json", "calibration.json", "volume.f32le", "preview.bin", "coverage.bin", "spectral.json",
+        ]);
+        ByteProgress::new(span, total, "Verifying cached reconstruction")
+    });
+    let mut hash = |path: &Path| match &mut bytes {
+        Some(bytes) => bytes.hash(path),
+        None => hash_file(path),
+    };
     for (name,expected) in [("preprocessing.json",&meta.preprocessing_sha256),("calibration.json",&meta.calibration_sha256)] {
         let path=root.join(name);
-        if !path.is_file() || &hash_file(&path)?.1!=expected {return Ok(None);}
+        if !path.is_file() || &hash(&path)?.1!=expected {return Ok(None);}
     }
     let manifest_path = scan_dir.join("manifest.json");
-    if !manifest_path.is_file() || hash_file(&manifest_path)?.1 != meta.manifest_sha256 { return Ok(None); }
+    if !manifest_path.is_file() || hash(&manifest_path)?.1 != meta.manifest_sha256 { return Ok(None); }
     let volume_path = root.join("volume.f32le");
     let preview_path = root.join("preview.bin");
     let coverage_path = root.join("coverage.bin");
@@ -353,16 +452,16 @@ fn cached_result_at(scan_dir: &Path, method: ReconstructionMethod, root: &Path) 
         || !preview_meta.window_min.is_finite() || !preview_meta.window_max.is_finite()
         || preview_meta.window_max <= preview_meta.window_min
         || preview_meta.sha256 != meta.preview_sha256
-        || hash_file(&volume_path)? != ((voxels * 4) as u64, meta.volume_sha256)
-        || hash_file(&preview_path)? != (preview_voxels as u64, meta.preview_sha256)
-        || hash_file(&coverage_path)? != (voxels as u64, meta.coverage_sha256) {
+        || hash(&volume_path)? != ((voxels * 4) as u64, meta.volume_sha256)
+        || hash(&preview_path)? != (preview_voxels as u64, meta.preview_sha256)
+        || hash(&coverage_path)? != (voxels as u64, meta.coverage_sha256) {
         return Ok(None);
     }
     if let Some(expected) = &meta.spectral_sha256 {
         let path = root.join("spectral.json");
-        if !path.is_file() || &hash_file(&path)?.1 != expected { return Ok(None); }
+        if !path.is_file() || &hash(&path)?.1 != expected { return Ok(None); }
     }
-    Ok(Some(ReconstructionResult { method, cache_path: root.to_owned(), volume_path, preview_path }))
+    Ok(Some(ReconstructionResult { method, cached: true, cache_path: root.to_owned(), volume_path, preview_path }))
 }
 
 fn read_manifest(scan_dir: &Path) -> Result<(Manifest, String), String> {
@@ -481,6 +580,7 @@ fn update_project_progress(progress:&mut crate::operations::OperationProgress,el
         } else {None};
 }
 
+#[cfg(test)]
 fn verified_path(scan_dir: &Path, path: &str, bytes: u64, sha256: &str) -> Result<PathBuf, String> {
     verified_path_reporting(scan_dir,path,bytes,sha256,|_|Ok(()))
 }
@@ -660,7 +760,7 @@ fn mean_reference(scan_dir: &Path, frames: &[ReferenceFrame], map: &ScreenMap,
         let sampled = remap(&image, map, mirror_x)?;
         for (dst, src) in mean.iter_mut().zip(sampled) { *dst += src / REFERENCE_COUNT as f32; }
         *completed += 1;
-        set_progress(progress, "running", (10 + *completed * 10 / (REFERENCE_COUNT * 2)) as u8, "处理校正帧");
+        ProgressSpan::new(progress, 13.0, 24.0).report(*completed as u64, (REFERENCE_COUNT * 2) as u64, "处理校正帧");
     }
     Ok(mean)
 }
@@ -685,7 +785,13 @@ fn prepare_projections(scan_dir: &Path, manifest: &Manifest, screen: &ScreenMap,
     let support_threshold=preprocessing::support_threshold(dark,flat);
     let mut quality = Vec::new();
     for frame in &manifest.frames {
-        let path = verified_path(scan_dir, &frame.path, frame.bytes, &frame.sha256)?;
+        let work = ProgressSpan::new(progress, 24.0, 48.0);
+        let total = manifest.frames.len() as f64;
+        let span = work.sub((frame.index - 1) as f64 / total, frame.index as f64 / total);
+        let label = format!("Crop and correct {}/{}", frame.index, manifest.frames.len());
+        let mut bytes = ByteProgress::new(span.sub(0.0, 0.2), frame.bytes, &label);
+        let path = verified_path_reporting(scan_dir, &frame.path, frame.bytes, &frame.sha256,
+            |n| bytes.advance(n))?;
         let image = decode_blue(&path)?;
         let raw = remap(&image, screen, manifest.geometry.mirror_x)?;
         write_floats(&mut crops, &raw)?;
@@ -694,8 +800,7 @@ fn prepare_projections(scan_dir: &Path, manifest: &Manifest, screen: &ScreenMap,
         quality.push(correction.quality);
         masks.write_all(&correction.flags).map_err(io_error)?;
         write_floats(&mut corrected, &correction.projection)?;
-        set_progress(progress,"running",(20+frame.index as usize*30/manifest.frames.len()) as u8,
-            &format!("Crop and correct {}/{}",frame.index,manifest.frames.len()));
+        span.report(1, 1, &label);
     }
     for writer in [&mut crops,&mut corrected] {
         writer.flush().map_err(io_error)?;
@@ -709,6 +814,9 @@ fn prepare_projections(scan_dir: &Path, manifest: &Manifest, screen: &ScreenMap,
         write_floats(&mut writer,data)?;
         writer.flush().map_err(io_error)?;
     }
+    let mut verify = ByteProgress::new(ProgressSpan::new(progress, 48.0, 50.0),
+        file_bytes(root, &["detector-quality.bin", "detector-crops.f32le", "projections.f32le"]),
+        "Verifying prepared projections");
     write_json(&root.join("preprocessing.json"), &serde_json::json!({
         "schemaVersion":CACHE_SCHEMA,"manifestSha256":hash_file(&scan_dir.join("manifest.json"))?.1,
         "screenBluePixels":screen,"detectorShape":[DETECTOR_N,DETECTOR_N],
@@ -725,9 +833,9 @@ fn prepare_projections(scan_dir: &Path, manifest: &Manifest, screen: &ScreenMap,
         "smoothingSigmaPixels":0.7,"taperRadiusFractions":[0.98,1.0],
         "lowGainWarningThresholdAdu":support_threshold,"driftCorrectionApplied":false,
         "qualityFlags":{"0":"outside screen","1":"measured","2":"noise censored, not quantitative","3":"missing reference","4":"saturated","5":"low gain retained, not excluded"},
-        "qualitySha256":hash_file(&root.join("detector-quality.bin"))?.1,
-        "cropSha256":hash_file(&root.join("detector-crops.f32le"))?.1,
-        "correctedSha256":hash_file(&corrected_path)?.1,"quality":quality,
+        "qualitySha256":verify.hash(&root.join("detector-quality.bin"))?.1,
+        "cropSha256":verify.hash(&root.join("detector-crops.f32le"))?.1,
+        "correctedSha256":verify.hash(&corrected_path)?.1,"quality":quality,
         "note":"Full circumscribing square is copied before resampling/correction. Entire disk is retained, including lower half. Low gain is a warning, not a crop. Only the outermost 2% radius is tapered. Coverage is diagnostic and never a default preview clipping mask."
     }))?;
     Ok(corrected_path)
@@ -810,7 +918,7 @@ fn sample_detector(image: &[f32], x: f64, y: f64) -> f32 {
 
 fn backproject(volume: &mut [f32], coverage: &mut [u8], projection: &[f32],
     theta: f64, pitch: f64, voxel: f64, sod: f64, sdd: f64,
-    center_u: f64, center_v: f64, angle_weight: f64) -> Result<(), String> {
+    center_u: f64, center_v: f64, angle_weight: f64, mut report_rows: impl FnMut(usize)) -> Result<(), String> {
     let (sin, cos) = theta.sin_cos();
     let half = (VOLUME_N as f64 - 1.0) / 2.0;
     let detector_half = (DETECTOR_N as f64 - 1.0) / 2.0;
@@ -840,6 +948,7 @@ fn backproject(volume: &mut [f32], coverage: &mut [u8], projection: &[f32],
                 } else { coverage[i] = 0; }
             }
         }
+        report_rows(y_idx + 1);
     }
     Ok(())
 }
@@ -882,7 +991,7 @@ fn downsample_sirt_projection(projection: &[f32]) -> Vec<f32> {
 
 fn reconstruct_sirt(frames: &[(f64, Vec<f32>)], sod: f64, sdd: f64,
     detector_width: f64, center_u: f64, center_v: f64,
-    progress: &Mutex<ReconstructionProgress>) -> Result<(Vec<f32>, Vec<u8>, f64), String> {
+    progress: ProgressSpan<'_>) -> Result<(Vec<f32>, Vec<u8>, f64), String> {
     let pitch = detector_width * SCREEN_CROP_SCALE / SIRT_N as f64;
     let voxel = detector_width * sod / sdd / SIRT_N as f64;
     if voxel * SIRT_N as f64 / 2.0 >= sod {
@@ -929,10 +1038,8 @@ fn reconstruct_sirt(frames: &[(f64, Vec<f32>)], sod: f64, sdd: f64,
                     if iteration == 0 { column_norm[i] += ray_step; }
                 }
             }
-            let fraction = (iteration * frames.len() + view + 1) as f32
-                / (SIRT_ITERATIONS * frames.len()) as f32;
-            set_progress(progress, "running", (55.0 + 39.0 * fraction) as u8,
-                &format!("SIRT {}/{}", iteration + 1, SIRT_ITERATIONS));
+            progress.report((iteration * frames.len() + view + 1) as u64,
+                (SIRT_ITERATIONS * frames.len()) as u64, &format!("SIRT {}/{}", iteration + 1, SIRT_ITERATIONS));
         }
         for i in 0..voxels {
             if column_norm[i] > 0.0 {
@@ -1125,9 +1232,12 @@ fn reconstruct(request: &ReconstructionRequest, progress: &Mutex<ReconstructionP
 
 fn reconstruct_inner(request: &ReconstructionRequest, progress: &Mutex<ReconstructionProgress>,
     allow_gpu: bool, fallback_reason: Option<String>) -> Result<ReconstructionResult, String> {
-    if let Some(existing) = cached_result(&request.scan_dir, request.method)? { return Ok(existing); }
+    set_progress(progress, 1.0, "核对扫描数据");
+    if let Some(existing) = cached_result_at(&request.scan_dir, request.method,
+        &cache_dir(&request.scan_dir, request.method), Some(ProgressSpan::new(progress, 1.0, 9.0)))? {
+        return Ok(existing);
+    }
     if request.method == ReconstructionMethod::Cgls { return Err("method has no validated backend".into()); }
-    set_progress(progress, "running", 1, "核对扫描数据");
     let (manifest, manifest_sha256) = read_manifest(&request.scan_dir)?;
     if request.method == ReconstructionMethod::Sirt
         && !sirt_feasible(manifest.projection_count) {
@@ -1136,12 +1246,16 @@ fn reconstruct_inner(request: &ReconstructionRequest, progress: &Mutex<Reconstru
     let scan_dir = &request.scan_dir;
     let first_dark = &manifest.references.pre_dark[0];
     let first_flat = &manifest.references.pre_flat[0];
-    let dark_path = verified_path(scan_dir, &first_dark.path, first_dark.bytes, &first_dark.sha256)?;
-    let flat_path = verified_path(scan_dir, &first_flat.path, first_flat.bytes, &first_flat.sha256)?;
+    let mut verification = ByteProgress::new(ProgressSpan::new(progress, 9.0, 12.0),
+        first_dark.bytes + first_flat.bytes, "核对扫描数据");
+    let dark_path = verified_path_reporting(scan_dir, &first_dark.path, first_dark.bytes, &first_dark.sha256,
+        |bytes| verification.advance(bytes))?;
+    let flat_path = verified_path_reporting(scan_dir, &first_flat.path, first_flat.bytes, &first_flat.sha256,
+        |bytes| verification.advance(bytes))?;
     let dark_image = decode_blue(&dark_path)?;
     let flat_image = decode_blue(&flat_path)?;
     let screen = find_screen(&flat_image, &dark_image)?;
-    set_progress(progress, "running", 10, "处理校正帧");
+    set_progress(progress, 13.0, "处理校正帧");
     let mut completed = 0;
     let pre_dark = preprocessing::references(scan_dir, &manifest.references.pre_dark, &screen,
         manifest.geometry.mirror_x, progress, &mut completed)?;
@@ -1150,29 +1264,41 @@ fn reconstruct_inner(request: &ReconstructionRequest, progress: &Mutex<Reconstru
     let prepared = prepare_projections(scan_dir, &manifest, &screen, &pre_dark, &pre_flat,
         &cache_dir(scan_dir, request.method), progress)?;
     reconstruct_prepared(request, progress, allow_gpu, fallback_reason, &manifest,
-        manifest_sha256, &cache_dir(scan_dir, request.method), &prepared, None)
+        manifest_sha256, &cache_dir(scan_dir, request.method), &prepared, None,
+        ProgressSpan::new(progress, 54.0, 99.0))
 }
 
 fn reconstruct_prepared(request: &ReconstructionRequest, progress: &Mutex<ReconstructionProgress>,
     allow_gpu: bool, fallback_reason: Option<String>, manifest: &Manifest,
     manifest_sha256: String, root: &Path, prepared: &Path,
-    axis_override: Option<preprocessing::AxisEstimate>) -> Result<ReconstructionResult, String> {
+    axis_override: Option<preprocessing::AxisEstimate>, work: ProgressSpan<'_>) -> Result<ReconstructionResult, String> {
     let scan_dir = &request.scan_dir;
-    let stack_bytes=fs::read(&prepared).map_err(io_error)?;
-    let stack:Vec<f32>=stack_bytes.chunks_exact(4).map(|b|f32::from_le_bytes(b.try_into().unwrap())).collect();
-    drop(stack_bytes);
-    let angles:Vec<f64>=manifest.frames.iter().map(|frame|if manifest.geometry.rotation_direction=="counterclockwise" {
-        frame.angle_deg.to_radians()
-    }else{-frame.angle_deg.to_radians()}).collect();
     let mut projections = BufReader::new(File::open(prepared).map_err(io_error)?);
     let mut quality_masks=BufReader::new(File::open(root.join("detector-quality.bin")).map_err(io_error)?);
     let sod = manifest.geometry.sod_mm;
     let sdd = sod + manifest.geometry.object_to_detector_mm;
     let pitch = manifest.geometry.detector_width_mm * SCREEN_CROP_SCALE / DETECTOR_N as f64;
-    let quantitative_support=axis_override.is_some();
-    let axis=axis_override.unwrap_or_else(|| preprocessing::estimate_axis(&stack,&angles,pitch,sdd,
-        manifest.geometry.center_offset_x_mm,manifest.geometry.center_offset_y_mm));
-    drop(stack);
+    let quantitative_support = axis_override.is_some();
+    let axis = match axis_override {
+        Some(axis) => axis,
+        None => {
+            set_progress(progress, 50.0, "Calibrating rotation axis");
+            let stack_bytes = fs::read(prepared).map_err(io_error)?;
+            let stack: Vec<f32> = stack_bytes.chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect();
+            drop(stack_bytes);
+            let angles: Vec<f64> = manifest.frames.iter().map(|frame| {
+                let angle = frame.angle_deg.to_radians();
+                if manifest.geometry.rotation_direction == "counterclockwise" { angle } else { -angle }
+            }).collect();
+            let span = ProgressSpan::new(progress, 51.0, 54.0);
+            preprocessing::estimate_axis(&stack, &angles, pitch, sdd,
+                manifest.geometry.center_offset_x_mm, manifest.geometry.center_offset_y_mm,
+                |done, total| span.report(done as u64, total as u64, "Calibrating rotation axis"))
+        }
+    };
+    let projection_work = work.sub(0.0, 0.88);
+    let saving = work.sub(0.88, 1.0);
+    projection_work.report(0, 1, "Reconstructing projections");
     write_json(&root.join("calibration.json"),&axis)?;
     let center_u = axis.applied_offset_mm;
     let center_v = manifest.geometry.center_offset_y_mm;
@@ -1190,7 +1316,11 @@ fn reconstruct_prepared(request: &ReconstructionRequest, progress: &Mutex<Recons
         name: "cpu".into(), cpu_estimated_ms: 0, gpu_estimated_ms: None,
         reason: fallback_reason.unwrap_or_else(|| "no validated GPU candidate".into()),
     };
+    let project_frames = projection_work.sub(0.0, if request.method == ReconstructionMethod::Sirt { 0.12 } else { 0.96 });
     for (index, frame) in manifest.frames.iter().enumerate() {
+        let total = manifest.frames.len();
+        let label = format!("重构 {}/{}", index + 1, total);
+        let frame_work = project_frames.sub(index as f64 / total as f64, (index + 1) as f64 / total as f64);
         let mut bytes = vec![0u8; DETECTOR_N * DETECTOR_N * 4];
         projections.read_exact(&mut bytes).map_err(io_error)?;
         let mut projection: Vec<f32> = bytes.chunks_exact(4)
@@ -1202,34 +1332,43 @@ fn reconstruct_prepared(request: &ReconstructionRequest, progress: &Mutex<Recons
         } else { -frame.angle_deg.to_radians() };
         if request.method == ReconstructionMethod::Sirt {
             sirt_frames.push((angle, downsample_sirt_projection(&projection)));
-            set_progress(progress, "running", (50 + (index * 5 / manifest.frames.len())) as u8,
-                &format!("读取投影 {}/{}", index + 1, manifest.frames.len()));
+            frame_work.report(1, 1, &format!("读取投影 {}/{}", index + 1, total));
             continue;
         }
-        set_progress(progress, "running", (50 + (index * 45 / manifest.frames.len())) as u8,
-            &format!("重构 {}/{}", index + 1, manifest.frames.len()));
+        frame_work.report(0, 1, &label);
         filter_projection(&mut projection, pitch, sod, sdd, center_u, center_v);
         projection.extend(flags.iter().map(|f|if matches!(*f,1|5) || (!quantitative_support && *f==2) {1.}else{0.}));
         if index == 0 {
+            let cpu_work = frame_work.sub(0.0, if gpu_instance.is_some() { 0.55 } else { 1.0 });
             let started = Instant::now();
             backproject(&mut volume, &mut coverage, &projection, angle, pitch, voxel,
-                sod, sdd, center_u, center_v, angle_weight)?;
+                sod, sdd, center_u, center_v, angle_weight,
+                |rows| cpu_work.report(rows as u64, VOLUME_N as u64, &label))?;
             let cpu_estimate = estimated_duration(started.elapsed(), manifest.frames.len());
             selection.cpu_estimated_ms = milliseconds(cpu_estimate);
             if let Some(instance) = &gpu_instance {
+                let message = "Checking GPU reconstruction backend";
+                let probe_work = frame_work.sub(0.6, 0.98);
+                probe_work.report(0, 1, message);
+                let adapters = instance.enumerate_adapters(wgpu::Backends::all());
+                let count = adapters.len() as f64;
                 let mut best: Option<(GpuFdk, Duration)> = None;
-                for adapter in instance.enumerate_adapters(wgpu::Backends::all()) {
+                for (i, adapter) in adapters.into_iter().enumerate() {
+                    let probe = probe_work.sub(i as f64 / count, (i + 1) as f64 / count);
                     let candidate = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| GpuFdk::new(&adapter)));
+                    probe.report(1, 3, message);
                     let Ok(Ok(candidate)) = candidate else { continue; };
                     let trial = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         let dispatch = candidate.project(&projection, angle, pitch, voxel,
                             sod, sdd, center_u, center_v, angle_weight)?;
+                        probe.report(2, 3, message);
                         let (sample, mask, readback) = candidate.readback()?;
                         if !gpu_matches_cpu(&volume, &sample, &mask) || coverage!=mask {
                             return Err("GPU numerical check disagreed with CPU FDK".to_owned());
                         }
                         Ok::<_, String>(estimated_duration(dispatch, manifest.frames.len()) + readback)
                     }));
+                    probe.report(3, 3, message);
                     let Ok(Ok(estimate)) = trial else { continue; };
                     if best.as_ref().is_none_or(|(_, previous)| estimate < *previous) {
                         best = Some((candidate, estimate));
@@ -1251,33 +1390,33 @@ fn reconstruct_prepared(request: &ReconstructionRequest, progress: &Mutex<Recons
                 gpu.project(&projection, angle, pitch, voxel, sod, sdd, center_u, center_v, angle_weight)
             }));
             if !matches!(result, Ok(Ok(_))) {
-                set_progress(progress, "running", 35, "GPU 失败，改用 CPU 重算");
+                work.report(0, 1, "GPU 失败，改用 CPU 重算");
                 drop(selected_gpu.take());
                 drop(volume);
                 drop(coverage);
                 return reconstruct_prepared(request, progress, false,
                     Some(format!("GPU failed at view {}; full CPU recomputation", index + 1)),
                     manifest, manifest_sha256, root, prepared,
-                    if quantitative_support {Some(axis)} else {None});
+                    if quantitative_support {Some(axis)} else {None}, work.remaining());
             }
         } else {
             backproject(&mut volume, &mut coverage, &projection, angle, pitch, voxel,
-                sod, sdd, center_u, center_v, angle_weight)?;
+                sod, sdd, center_u, center_v, angle_weight, |rows| frame_work.report(rows as u64, VOLUME_N as u64, &label))?;
         }
+        frame_work.report(1, 1, &label);
     }
     if request.method == ReconstructionMethod::Sirt {
         let started = Instant::now();
         let (sirt_volume, sirt_coverage, sirt_voxel) = reconstruct_sirt(&sirt_frames,
-            sod, sdd, manifest.geometry.detector_width_mm, center_u, center_v, progress)?;
+            sod, sdd, manifest.geometry.detector_width_mm, center_u, center_v, projection_work.sub(0.12, 1.0))?;
         if sirt_volume.iter().any(|value| !value.is_finite()) {
             return Err("non-finite SIRT reconstruction volume".into());
         }
         selection.name = "cpu".into();
         selection.cpu_estimated_ms = milliseconds(started.elapsed());
         selection.reason = "CPU only: five-iteration, matched-operator 64^3 SIRT; recorded duration is actual iterative time".into();
-        set_progress(progress, "running", 96, "保存结果");
         return persist_result(scan_dir, root, manifest, manifest_sha256, &sirt_volume,
-            &sirt_coverage, sirt_voxel, request.method, &selection);
+            &sirt_coverage, sirt_voxel, request.method, &selection, saving);
     }
     if let Some(gpu) = &selected_gpu {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| gpu.readback()));
@@ -1287,21 +1426,20 @@ fn reconstruct_prepared(request: &ReconstructionRequest, progress: &Mutex<Recons
                 coverage = gpu_coverage;
             }
             _ => {
-                set_progress(progress, "running", 35, "GPU 读取失败，改用 CPU 重算");
+                work.report(0, 1, "GPU 读取失败，改用 CPU 重算");
                 drop(selected_gpu.take());
                 drop(volume);
                 drop(coverage);
                 return reconstruct_prepared(request, progress, false,
                     Some("GPU final readback failed; full CPU recomputation".into()), manifest,
                     manifest_sha256, root, prepared,
-                    if quantitative_support {Some(axis)} else {None});
+                    if quantitative_support {Some(axis)} else {None}, work.remaining());
             }
         }
     }
     if volume.iter().any(|value| !value.is_finite()) { return Err("non-finite reconstruction volume".into()); }
-    set_progress(progress, "running", 96, "保存结果");
     persist_result(scan_dir, root, manifest, manifest_sha256, &volume, &coverage,
-        voxel, request.method, &selection)
+        voxel, request.method, &selection, saving)
 }
 
 /// Deliberately has no coverage argument: partial angular support must never
@@ -1324,7 +1462,7 @@ fn full_volume_preview(volume:&[f32],n:usize,preview_n:usize,lo:f32,hi:f32)->Res
 
 fn persist_result(scan_dir: &Path, root: &Path, manifest: &Manifest, manifest_sha256: String,
     volume: &[f32], coverage: &[u8], voxel: f64, method: ReconstructionMethod,
-    selection: &BackendSelection) -> Result<ReconstructionResult, String> {
+    selection: &BackendSelection, saving: ProgressSpan<'_>) -> Result<ReconstructionResult, String> {
     let (volume_n, preview_n) = match method {
         ReconstructionMethod::Fdk => (VOLUME_N, PREVIEW_N),
         ReconstructionMethod::Sirt => (SIRT_N, SIRT_N),
@@ -1342,27 +1480,32 @@ fn persist_result(scan_dir: &Path, root: &Path, manifest: &Manifest, manifest_sh
     let volume_path = root.join("volume.f32le");
     let preview_path = root.join("preview.bin");
     let coverage_path = root.join("coverage.bin");
+    let total = (volume.len() * 4 + coverage.len() + preview_n.pow(3)) as u64;
+    let mut output = ByteProgress::new(saving.sub(0.0, 0.65), total, "保存结果");
     let mut writer = BufWriter::new(File::create(&volume_path).map_err(io_error)?);
-    for value in volume { writer.write_all(&value.to_le_bytes()).map_err(io_error)?; }
+    for chunk in volume.chunks(16 * 1024) {
+        write_floats(&mut writer, chunk)?;
+        output.advance((chunk.len() * 4) as u64)?;
+    }
     writer.flush().map_err(io_error)?;
     writer.get_ref().sync_all().map_err(io_error)?;
-    write_bytes_durable(&coverage_path, coverage)?;
-    // Coverage describes all-angle support, not the display domain. Applying
-    // its intersection here used to cut away the entire obstructed lower half.
+    write_bytes_durable_reporting(&coverage_path, coverage, |n| output.advance(n))?;
+    // Coverage describes all-angle support, not the display domain.
     let mut finite: Vec<f32> = volume.iter().copied().filter(|v|v.is_finite()).collect();
     if finite.len() < volume.len() / 100 { return Err("usable reconstruction coverage is too small".into()); }
-    finite.sort_by(f32::total_cmp);
     let window_min = 0.0;
-    let window_max = finite[finite.len() * 995 / 1000].max(window_min + 1e-6);
+    let high = finite.len() * 995 / 1000;
+    let window_max = finite.select_nth_unstable_by(high, f32::total_cmp).1.max(window_min + 1e-6);
     let factor = volume_n / preview_n;
     if factor == 0 || factor * preview_n != volume_n {
         return Err("preview grid does not divide scientific volume".into());
     }
     let preview=full_volume_preview(volume,volume_n,preview_n,window_min,window_max)?;
-    write_bytes_durable(&preview_path, &preview)?;
-    let volume_sha256 = hash_file(&volume_path)?.1;
-    let preview_sha256 = hash_file(&preview_path)?.1;
-    let coverage_sha256 = hash_file(&coverage_path)?.1;
+    write_bytes_durable_reporting(&preview_path, &preview, |n| output.advance(n))?;
+    let mut verify = ByteProgress::new(saving.sub(0.65, 1.0), total, "Verifying saved result");
+    let volume_sha256 = verify.hash(&volume_path)?.1;
+    let preview_sha256 = verify.hash(&preview_path)?.1;
+    let coverage_sha256 = verify.hash(&coverage_path)?.1;
     let shape = [volume_n; 3];
     let spacing_mm = [voxel; 3];
     let preview_shape = [preview_n; 3];
@@ -1402,15 +1545,21 @@ fn persist_result(scan_dir: &Path, root: &Path, manifest: &Manifest, manifest_sh
         return Err("scan manifest changed before cache publication".into());
     }
     fs::rename(&seal_pending, &seal).map_err(io_error)?;
-    Ok(ReconstructionResult { method, cache_path: root.to_owned(), volume_path, preview_path })
+    Ok(ReconstructionResult { method, cached: false, cache_path: root.to_owned(), volume_path, preview_path })
 }
 
 fn write_bytes_durable(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let file = OpenOptions::new().create(true).truncate(true).write(true).open(path).map_err(io_error)?;
-    let mut writer = BufWriter::new(file);
-    writer.write_all(bytes).map_err(io_error)?;
-    writer.flush().map_err(io_error)?;
-    writer.get_ref().sync_all().map_err(io_error)
+    write_bytes_durable_reporting(path, bytes, |_| Ok(()))
+}
+
+fn write_bytes_durable_reporting(path: &Path, bytes: &[u8],
+    mut report: impl FnMut(u64) -> Result<(), String>) -> Result<(), String> {
+    let mut file = OpenOptions::new().create(true).truncate(true).write(true).open(path).map_err(io_error)?;
+    for chunk in bytes.chunks(64 * 1024) {
+        file.write_all(chunk).map_err(io_error)?;
+        report(chunk.len() as u64)?;
+    }
+    file.sync_all().map_err(io_error)
 }
 
 fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
@@ -1420,6 +1569,11 @@ fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
     writer.write_all(b"\n").map_err(io_error)?;
     writer.flush().map_err(io_error)?;
     writer.get_ref().sync_all().map_err(io_error)
+}
+
+fn file_bytes(root: &Path, names: &[&str]) -> u64 {
+    names.iter().filter_map(|name| fs::metadata(root.join(name)).ok())
+        .map(|meta| meta.len()).sum()
 }
 
 fn hash_file(path: &Path) -> Result<(u64, String), String> {
@@ -1447,6 +1601,40 @@ fn io_error(error: std::io::Error) -> String { error.to_string() }
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reconstruction_progress_is_monotonic_and_throttles_events_until_completion() {
+        let progress = Mutex::new(ReconstructionProgress::new());
+        let mut samples = vec![0.0];
+        for percent in [1.0, 7.25, 14.0, 24.5, 52.0, 35.0, 65.0, 96.0, 99.9] {
+            // Model 100 ms of work followed by two reports in the same burst.
+            progress.lock().unwrap().last_event_at -= Duration::from_millis(100);
+            set_progress(&progress, percent, "Working");
+            let mut state = progress.lock().unwrap();
+            samples.push(state.percent);
+            let event_count = state.events.len();
+            let sequence = state.events.last().unwrap().sequence;
+            drop(state);
+            set_progress(&progress, percent, "Substep");
+            set_progress(&progress, percent + 1.0, "Next chunk");
+            state = progress.lock().unwrap();
+            assert_eq!(state.events.len(), event_count);
+            assert_eq!(state.events.last().unwrap().sequence, sequence);
+            samples.push(state.percent);
+        }
+        assert!(samples.windows(2).all(|pair| pair[0] <= pair[1]));
+        assert!(samples.iter().all(|&percent| percent <= 99.0));
+        samples.dedup();
+        assert!(samples.len() >= 5);
+        let mut state = progress.lock().unwrap();
+        assert!(state.events.windows(2).all(|pair| pair[0].percent < pair[1].percent));
+        assert_eq!(state.status, "running");
+        state.finish(&Ok(ReconstructionResult {
+            method: ReconstructionMethod::Fdk, cached: false, cache_path: PathBuf::new(),
+            volume_path: PathBuf::new(), preview_path: PathBuf::new(),
+        }));
+        assert_eq!((state.status, state.percent), ("completed", 100.0));
+    }
 
     #[test]
     fn project_eta_follows_measured_byte_rate_and_waits_for_samples() {
@@ -1565,13 +1753,11 @@ mod tests {
         assert_eq!(fs::metadata(root.join("detector-quality.bin")).unwrap().len(),
             (manifest.frames.len() * DETECTOR_N * DETECTOR_N) as u64);
         let axis = serde_json::from_reader(File::open(root.join("axis-input.json")).unwrap()).unwrap();
-        let progress = Mutex::new(ReconstructionProgress {
-            status: "running", percent: 0, message: String::new(), events: Vec::new(),
-        });
+        let progress = Mutex::new(ReconstructionProgress::new());
         let result = reconstruct_prepared(
             &ReconstructionRequest { scan_dir: scan, method: ReconstructionMethod::Fdk },
             &progress, false, Some("offline detector-repair experiment; fixed original axis".into()),
-            &manifest, manifest_sha256, &root, &prepared, Some(axis),
+            &manifest, manifest_sha256, &root, &prepared, Some(axis), ProgressSpan::new(&progress, 54.0, 99.0),
         ).unwrap();
         println!("Offline candidate: {}", result.volume_path.display());
     }
@@ -1634,7 +1820,7 @@ mod tests {
         let stack:Vec<f32>=bytes.chunks_exact(4).map(|b|f32::from_le_bytes(b.try_into().unwrap())).collect();
         let angles:Vec<_>=manifest.frames.iter().map(|f|f.angle_deg.to_radians()*if manifest.geometry.rotation_direction=="counterclockwise" {1.}else{-1.}).collect();
         let axis=preprocessing::estimate_axis(&stack,&angles,manifest.geometry.detector_width_mm*SCREEN_CROP_SCALE/DETECTOR_N as f64,
-            manifest.geometry.sod_mm+manifest.geometry.object_to_detector_mm,manifest.geometry.center_offset_x_mm,manifest.geometry.center_offset_y_mm);
+            manifest.geometry.sod_mm+manifest.geometry.object_to_detector_mm,manifest.geometry.center_offset_x_mm,manifest.geometry.center_offset_y_mm, |_, _| {});
         write_json(&out.join("axis-revised.json"),&axis).unwrap();
         println!("{}",serde_json::to_string_pretty(&axis).unwrap());
     }
@@ -1676,7 +1862,7 @@ mod tests {
             bytes.extend(image.pixels.iter().map(|v| (v / image.white * 255.0).clamp(0.0,255.0) as u8));
             write_bytes_durable(&out.join(format!("{name}.pgm")), &bytes).unwrap();
         }
-        let p = Mutex::new(ReconstructionProgress {status:"running",percent:0,message:String::new(),events:vec![]});
+        let p = Mutex::new(ReconstructionProgress::new());
         let mut done = 0;
         let d = mean_reference(&scan,&manifest.references.pre_dark,&map,false,&p,&mut done).unwrap();
         let f = mean_reference(&scan,&manifest.references.pre_flat,&map,false,&p,&mut done).unwrap();
@@ -1729,7 +1915,7 @@ mod tests {
         let mut volume = vec![0.0f32; VOLUME_N * VOLUME_N * VOLUME_N];
         let mut coverage = vec![1u8; volume.len()];
         backproject(&mut volume, &mut coverage, &projection,
-            0.0, 1.0, 1.0, 1000.0, 1000.0, 0.0, 0.0, 1.0).unwrap();
+            0.0, 1.0, 1.0, 1000.0, 1000.0, 0.0, 0.0, 1.0, |_| {}).unwrap();
         let at = |z, y, x| volume[(z * VOLUME_N + y) * VOLUME_N + x];
         // +x maps to +detector column and +z maps to +detector row.
         assert!(at(128, 127, 130) > at(128, 127, 125));
@@ -1787,10 +1973,8 @@ mod tests {
         let initial_residual: f64 = frames.iter().flat_map(|(_, frame)| frame)
             .map(|v| (*v as f64).powi(2)).sum();
         assert!(initial_residual > 0.0);
-        let progress = Mutex::new(ReconstructionProgress {
-            status: "running", percent: 0, message: String::new(),events:vec![],
-        });
-        let (volume, _, _) = reconstruct_sirt(&frames, sod, sdd, width, 0.0, 0.0, &progress).unwrap();
+        let progress = Mutex::new(ReconstructionProgress::new());
+        let (volume, _, _) = reconstruct_sirt(&frames, sod, sdd, width, 0.0, 0.0, ProgressSpan::new(&progress, 55.0, 94.0)).unwrap();
         let mut final_residual = 0.0f64;
         for (angle, measured) in &frames {
             let (sin, cos) = angle.sin_cos();
