@@ -11,15 +11,14 @@ import { FeedbackAngle } from "./angle-feedback";
 import * as THREE from "three";
 import {
   CAMERA,
-  CARRIAGE,
   OPTICAL_AXIS_Y,
   RING_TRACK,
   SAMPLE,
   SOURCE,
-  trackContactPose,
 } from "./scene-config";
 import { StageSurroundings, STAGE_SHADOW_Y } from "./stage-surroundings";
-import { CarriageDetails, PLATTER_FACE_Y, SamplePlatter, TrackDetails, TurntablePedestal } from "./stage-mechanics";
+import { DeviceCarriage } from "./device-carriage";
+import { PLATTER_FACE_Y, SamplePlatter, TrackDetails, TurntablePedestal } from "./stage-mechanics";
 import { InstanceBatch } from "./scene-geometry";
 import type { SceneTheme, SceneViewModel } from "./types";
 
@@ -29,8 +28,6 @@ import type { SceneTheme, SceneViewModel } from "./types";
 // material at its default white, which vanishes on the light stage.
 const AXIS_GREY = "#575a5e";
 const RACEWAY_COLOR = "#e2ddcf";
-const LOAD_WHEEL_COLOR = "#374044";
-const LOAD_BRACKET_COLOR = "#c1cbc7";
 
 // Colour of the optical path when the tube is not emitting: a near-white haze
 // that still marks where the beam would run without lighting the scene up. Its
@@ -994,146 +991,12 @@ function RingTrack({ theme }: { theme: SceneTheme }) {
   );
 }
 
-function ScissorLift({ side }: { side: "source" | "camera" }) {
-  const mount = CARRIAGE.mounts[side];
-  const lift = CARRIAGE.lift;
-  const { baseTopY, topY } = lift[side];
-  const lowerY = baseTopY + 1.5;
-  const upperY = topY - lift.plateThickness - 1.5;
-  const halfSpan = mount.width / 2 - lift.armInset;
-  const armLength = Math.hypot(2 * halfSpan, upperY - lowerY);
-  const armAngle = Math.atan2(upperY - lowerY, 2 * halfSpan);
-  const screwY = baseTopY + 8;
-  const screwEndX = mount.centerX + mount.width / 2 + 17;
-  const steel = { color: "#bdd1ce", metalness: 0.3, roughness: 0.48 };
-  const black = { color: "#56716d", metalness: 0.15, roughness: 0.68 };
-  return (
-    <group name={`${side}-fixed-scissor-lift`}>
-      {[baseTopY - lift.plateThickness / 2, topY - lift.plateThickness / 2].map((y, index) => (
-        <RoundedBox key={index} args={[mount.width, lift.plateThickness, mount.depth]} radius={2} smoothness={2} position={[mount.centerX, y, mount.centerZ]}>
-          <meshStandardMaterial {...black} />
-        </RoundedBox>
-      ))}
-      {[-lift.sideSpacing, lift.sideSpacing].map((z) => (
-        <group key={z} position={[mount.centerX, 0, mount.centerZ + z]}>
-          {[1, -1].map((direction) => (
-            <RoundedBox key={direction} args={[armLength, 5, 5]} radius={1.5} smoothness={2} position={[0, (lowerY + upperY) / 2, 0]} rotation={[0, 0, direction * armAngle]}>
-              <meshStandardMaterial {...steel} />
-            </RoundedBox>
-          ))}
-          {[-halfSpan, 0, halfSpan].flatMap((x) => (x === 0 ? [(lowerY + upperY) / 2] : [lowerY, upperY]).map((y) => (
-            <mesh key={`${x}-${y}`} position={[x, y, 0]} rotation={[Math.PI / 2, 0, 0]}>
-              <cylinderGeometry args={[3.6, 3.6, 9, 20]} />
-              <meshStandardMaterial color="#dde0e1" metalness={0.72} roughness={0.2} />
-            </mesh>
-          )))}
-        </group>
-      ))}
-      <mesh position={[mount.centerX, screwY, mount.centerZ]}>
-        <boxGeometry args={[14, 10, lift.sideSpacing * 2 + 12]} />
-        <meshStandardMaterial {...steel} />
-      </mesh>
-      <mesh position={[(mount.centerX + screwEndX) / 2, screwY, mount.centerZ]} rotation={[0, 0, Math.PI / 2]}>
-        <cylinderGeometry args={[2.4, 2.4, screwEndX - mount.centerX, 24]} />
-        <meshStandardMaterial color="#c4c8ca" metalness={0.7} roughness={0.27} />
-      </mesh>
-      <mesh position={[screwEndX - 9, screwY, mount.centerZ]}>
-        <boxGeometry args={[12, 13, 18]} />
-        <meshStandardMaterial {...steel} />
-      </mesh>
-      <mesh position={[screwEndX + 1, screwY, mount.centerZ]} rotation={[0, Math.PI / 2, 0]}>
-        <torusGeometry args={[12, 2.5, 10, 40]} />
-        <meshStandardMaterial {...black} />
-      </mesh>
-      <mesh position={[screwEndX + 1, screwY, mount.centerZ]} rotation={[0, 0, Math.PI / 2]}>
-        <cylinderGeometry args={[4, 4, 5, 20]} />
-        <meshStandardMaterial {...steel} />
-      </mesh>
-      {[0, Math.PI / 2, Math.PI, 3 * Math.PI / 2].map((angle) => (
-        <mesh key={angle} position={[screwEndX + 1, screwY + Math.cos(angle) * 6, mount.centerZ + Math.sin(angle) * 6]} rotation={[angle, 0, 0]}>
-          <boxGeometry args={[2, 12, 2]} />
-          <meshStandardMaterial {...steel} />
-        </mesh>
-      ))}
-    </group>
-  );
-}
-
-function RailCarriage({ side, theme }: { side: "source" | "camera"; theme: SceneTheme }) {
-  const c = CARRIAGE;
-  const mount = c.mounts[side];
-  const plateBottom = c.lift[side].baseTopY - c.lift.plateThickness;
-  const loadHalfSpacing = side === "camera" ? c.cameraLoadHalfSpacing : c.loadHalfSpacing;
-  const loadY = RING_TRACK.railTopY + c.loadRadius;
-  const guideRadii = [RING_TRACK.innerRadius - c.guideRadius, RING_TRACK.outerRadius + c.guideRadius];
-  const loadRadii = [RING_TRACK.innerRadius + RING_TRACK.raceWidth / 2, RING_TRACK.outerRadius - RING_TRACK.raceWidth / 2];
-  return (
-    <group name={`${side}-rail-carriage`}>
-      <ScissorLift side={side} />
-      <CarriageDetails side={side} theme={theme} />
-      {guideRadii.flatMap((radius) => [-c.guideHalfSpacing, c.guideHalfSpacing].map((offset) => {
-        const pose = trackContactPose(radius, offset);
-        return (
-          <group key={`guide-${radius}-${offset}`} name="side-guide-roller" position={[pose.x, 0, pose.z]} rotation={[0, pose.yaw, 0]}>
-            <mesh position={[0, c.guideY, 0]}>
-              <cylinderGeometry args={[c.guideRadius, c.guideRadius, c.guideHeight, 40]} />
-              <meshStandardMaterial color="#bec3c6" roughness={0.25} metalness={0.58} />
-            </mesh>
-            {[-5, 5].map((y) => (
-              <mesh key={y} position={[0, c.guideY + y, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-                <torusGeometry args={[c.guideRadius - 0.4, 0.4, 8, 40]} />
-                <meshStandardMaterial color="#4e5357" metalness={0.35} roughness={0.45} />
-              </mesh>
-            ))}
-            <mesh position={[0, (c.guideY + plateBottom) / 2, 0]}>
-              <cylinderGeometry args={[4.5, 4.5, plateBottom - c.guideY, 24]} />
-              <meshStandardMaterial color="#777e83" metalness={0.55} roughness={0.3} />
-            </mesh>
-            <mesh position={[0, plateBottom - 3, 0]}>
-              <cylinderGeometry args={[9, 9, 6, 24]} />
-              <meshStandardMaterial color="#979da1" metalness={0.4} roughness={0.4} />
-            </mesh>
-          </group>
-        );
-      }))}
-      {loadRadii.flatMap((radius) => [-loadHalfSpacing, loadHalfSpacing].map((offset) => {
-        const pose = trackContactPose(radius, offset);
-        const plateEdgeX = mount.centerX + Math.sign(offset) * mount.width / 2;
-        return (
-          <group key={`load-${radius}-${offset}`} name="radial-axle-load-roller" position={[pose.x, loadY, pose.z]} rotation={[0, pose.yaw, 0]}>
-            <mesh castShadow rotation={[Math.PI / 2, 0, 0]}>
-              <cylinderGeometry args={[c.loadRadius, c.loadRadius, c.loadWidth, 36]} />
-              <meshStandardMaterial color={LOAD_WHEEL_COLOR} roughness={0.82} metalness={0.08} />
-            </mesh>
-            <mesh rotation={[Math.PI / 2, 0, 0]}>
-              <cylinderGeometry args={[3, 3, 16, 24]} />
-              <meshStandardMaterial color="#d3d6d8" roughness={0.22} metalness={0.55} />
-            </mesh>
-            {[-6, 6].map((z) => (
-              <mesh key={z} position={[0, (plateBottom - loadY) / 2, z]}>
-                <boxGeometry args={[7, Math.abs(plateBottom - loadY), 3]} />
-                <meshStandardMaterial color={LOAD_BRACKET_COLOR} roughness={0.46} metalness={0.24} />
-              </mesh>
-            ))}
-            {side === "camera" && (
-              <mesh position={[(plateEdgeX - pose.x) / 2, plateBottom - loadY + 2, 0]}>
-                <boxGeometry args={[Math.abs(plateEdgeX - pose.x) + 10, 4, 18]} />
-                <meshStandardMaterial color={LOAD_BRACKET_COLOR} roughness={0.46} metalness={0.24} />
-              </mesh>
-            )}
-          </group>
-        );
-      }))}
-    </group>
-  );
-}
-
 function MountedEquipment({ side, theme }: { side: "source" | "camera"; theme: SceneTheme }) {
   const source = side === "source";
   return (
     <group name={`${side}-track-mount`} rotation={[0, source ? Math.PI : 0, 0]}>
       <group position={[0, 0, RING_TRACK.radius]}>
-        <RailCarriage side={side} theme={theme} />
+        <DeviceCarriage side={side} />
         {source ? (
           <group rotation={[0, Math.PI, 0]} position={[0, 0, -RING_TRACK.radius]}>
             <SourceAssembly theme={theme} />

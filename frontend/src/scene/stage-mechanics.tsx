@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import { CARRIAGE, RING_TRACK, TURNTABLE } from "./scene-config";
+import { RAIL_SEAMS } from "./carriage-layout";
+import { RING_TRACK, TURNTABLE } from "./scene-config";
 import { boxAt, InstanceBatch, lathe, mergeParts, polar } from "./scene-geometry";
 import type { SceneTheme } from "./types";
 
@@ -95,11 +96,13 @@ const railFlanges = mergeParts(Array.from({ length: 16 }, (_, index) => {
       [inner, rail.railTopY - 0.5], [inner, rail.baseTopY]], 10, start, length),
   );
 }).flat());
-const railSlots = mergeParts(Array.from({ length: 16 }, (_, index) => {
-  const start = index * Math.PI / 8;
+const railSlots = mergeParts(Array.from({ length: RAIL_SEAMS.count }, (_, index) => {
+  const start = index * Math.PI * 2 / RAIL_SEAMS.count;
   return [
     lathe([[432.3, rail.bottomY + 4], [432.3, rail.bottomY + 10]], 10, start, Math.PI / 8 - 0.009),
-    ...[382, 428].map(radius => boxAt([1.7, 0.12, rail.raceWidth], polar(radius, rail.railTopY + 0.05, start), start)),
+    ...[rail.innerRadius + rail.raceWidth / 2, rail.outerRadius - rail.raceWidth / 2].map(radius =>
+      boxAt([RAIL_SEAMS.width, RAIL_SEAMS.height, rail.raceWidth],
+        polar(radius, rail.railTopY + RAIL_SEAMS.centerOffsetY, start), start)),
     boxAt([1.4, 0.12, rail.scaleOuterRadius - rail.scaleInnerRadius],
       polar(rail.radius, rail.railTopY - 1.85, start), start),
   ];
@@ -121,51 +124,6 @@ export function TrackDetails({ theme }: { theme: SceneTheme }) {
         <meshStandardMaterial color={theme.well} metalness={0.16} roughness={0.73} side={THREE.DoubleSide} />
       </mesh>
       <InstanceBatch geometry={boltHead} poses={railBolts} color={theme.textPrimary} metalness={0.5} roughness={0.31} />
-    </group>
-  );
-}
-
-function carriageDetails(side: "source" | "camera") {
-  const mount = CARRIAGE.mounts[side];
-  const { baseTopY, topY } = CARRIAGE.lift[side];
-  const x = mount.centerX + mount.width / 2;
-  const z = mount.centerZ;
-  const gussets = [-1, 1].flatMap(sign => [-1, 1].map(end => {
-    const section = new THREE.Shape()
-      .moveTo(0, 0).lineTo(sign * 22, 0).lineTo(0, Math.min(18, topY - baseTopY - 7)).closePath();
-    return new THREE.ExtrudeGeometry(section, { depth: 4, bevelEnabled: false })
-      .translate(mount.centerX + sign * (mount.width / 2 - 22), baseTopY - 0.4, z + end * 48 - 2);
-  }));
-  const knobX = x + 2;
-  const knobZ = z + 32;
-  const knobY = topY - 7;
-  const adjustment = lathe([[0, 0], [5, 0], [5, 4], [8, 4], [8, 9], [6, 10], [0, 10]], 12)
-    .rotateZ(-Math.PI / 2).translate(knobX, knobY, knobZ);
-  const cableZ = z + (side === "source" ? -60 : 45);
-  const cable = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(x - 12, topY + (side === "source" ? 24 : 13), cableZ),
-    new THREE.Vector3(x + 11, topY + 8, cableZ + 10),
-    new THREE.Vector3(x + 12, baseTopY - 12, cableZ + 16),
-    new THREE.Vector3(x - 7, baseTopY - 10, cableZ + 23),
-    new THREE.Vector3(x - 25, baseTopY - 8, cableZ + 14),
-  ]);
-  return {
-    hardware: mergeParts([...gussets, adjustment]),
-    cable: mergeParts([new THREE.TubeGeometry(cable, 16, 2.4, 6),
-      boxAt([7, 7, 8], [x - 25, baseTopY - 8, cableZ + 14])]),
-  };
-}
-const carriage = { source: carriageDetails("source"), camera: carriageDetails("camera") };
-
-export function CarriageDetails({ side, theme }: { side: keyof typeof carriage; theme: SceneTheme }) {
-  return (
-    <group userData={{ excludeFromFit: true }}>
-      <mesh geometry={carriage[side].hardware}>
-        <meshStandardMaterial color={theme.sceneLine} metalness={0.46} roughness={0.38} />
-      </mesh>
-      <mesh geometry={carriage[side].cable}>
-        <meshStandardMaterial color={theme.textPrimary} metalness={0.08} roughness={0.76} />
-      </mesh>
     </group>
   );
 }
