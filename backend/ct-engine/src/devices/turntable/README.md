@@ -23,6 +23,10 @@ reverse motion is rejected before sending by both adapter and planner; legacy
 MOVE_ABS remains for bounded callers and rejects a target above current position.
 HOME retains the candidate's internal bounded opposite-direction exception.
 
+The V2 candidate uses host-issued serial STOP and HOME. Older controllers can
+still report a button stop or HOME request. The adapter treats an unsolicited
+stop as a safety fault and ignores the informational HOME request.
+
 Every HOME confirms a newly sequenced HEARTBEAT/HBACK on the serial owner before
 sending motion. This restores the firmware heartbeat latch cleared by CLEAR_FAULT
 without relying on the idle timer. Missing or stale HBACK, operation cancellation

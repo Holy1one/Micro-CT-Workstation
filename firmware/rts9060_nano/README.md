@@ -26,9 +26,24 @@ and records the preceding candidate hash. Historical comments
 in the candidate are retained as source provenance; they do not establish current
 wiring or authorize reading any archived project.
 
-## 2.3.0 ordinary-move speed candidate
+## 2.3.0 / 20261205 V2 carrier candidate
 
-The current 2.3.0 / 20261011 candidate changes only ordinary MOVE acceleration:
+On `kernel_v2_safe`, STOP and HOME come from the host over serial. The host
+prioritizes `STOP <id>`, and the firmware processes it before advancing motion
+once STEP is low. The reply remains `STOPPED <id> POSITION_UNKNOWN reason=HOST_STOP`.
+HOME still requires the host's safety check, a fresh heartbeat and REARM.
+
+J3 exposes PUL-/DIR- for the common-anode driver connection. J4 exposes
+GND/HALL_S for an externally powered 5 V Hall sensor. Q3 drives BZ1 active-high
+from D8. The V2 carrier leaves the legacy indicator outputs unconnected.
+
+The new BUILD identifies the updated source. The engine continues to recognize
+older pinned builds by their own source hashes. The October motion and capture
+observations below apply to the October build.
+
+## 2.3.0 / 20261011 ordinary-move speed candidate
+
+The 2.3.0 / 20261011 speed candidate changed ordinary MOVE acceleration:
 4 ms start period, the existing 2 ms cruise, 100 us change per pulse and at most
 20 accelerating/decelerating pulses. Short moves use the available half-distance.
 HOME retains the original 12 ms start and its original ramp/slow approach. The
@@ -64,7 +79,7 @@ acceptance. See
 ```powershell
 node tools/build/build-turntable-firmware.mjs
 node tests/firmware/test-turntable-firmware.mjs
-cargo test -p ct-engine devices::turntable
+cargo test --manifest-path backend/Cargo.toml -p ct-engine devices::turntable
 ```
 
 The AVR build directly follows the installed Arduino AVR core 1.8.8 recipes with
@@ -115,7 +130,7 @@ branch's software falling edge and does not model AVR interrupt scheduling.
   verifies an unchanged-position operator confirmation and frozen checkpoint.
   The firmware requires idle/rearmed/fresh heartbeat, warning OFF and an exact
   expected/current/target counter match. It does not change counters or emit STEP;
-  wrong positions, active motion, FAULT and a pressed STOP remain rejected. This
+  wrong positions, active motion and FAULT remain rejected. This
   is reference recovery, not a newly executed HOME. It requires separate upload
   authorization and hardware acceptance before use on a production controller.
 - The potential shared-flag/ISR ordering race in `stepPulseStart` remains

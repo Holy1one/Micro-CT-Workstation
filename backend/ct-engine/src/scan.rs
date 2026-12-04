@@ -41,11 +41,14 @@ const REFERENCE_COUNT: usize = 10;
 /// `firmware/rts9060_nano/build-config.json`. A card scan freezes the 150 ms
 /// last-step-falling-edge settle contract of that candidate, so it starts only
 /// when the controller advertises that contract and reports this version/build
-/// or the separately pinned preceding settle candidate. Text cannot prove the flashed image; this is a fail-closed identity
-/// gate, not a certification.
+/// or a separately pinned earlier settle candidate. This fail-closed identity
+/// gate uses advertised text; flash verification requires separate evidence.
 pub(crate) const CARD_FIRMWARE_VERSION: &str = "2.3.0";
-pub(crate) const CARD_FIRMWARE_BUILD: &str = "20261127";
+pub(crate) const CARD_FIRMWARE_BUILD: &str = "20261205";
 pub(crate) const CARD_FIRMWARE_SOURCE_SHA256: &str =
+    "62179316270293d79068ee3880fa2d143f5c0d32232394b22c48d8169ad62421";
+const CARD_BUTTON_FIRMWARE_BUILD: &str = "20261127";
+const CARD_BUTTON_FIRMWARE_SOURCE_SHA256: &str =
     "4aa4ff2b595872f1c4ae51ecaa95582b32243dabaf5c69bf2614b41f3871e9e1";
 // Preserve the deployed settle firmware and the provenance of existing tasks.
 // Version text never upgrades that controller to the new motion profile.
@@ -459,6 +462,9 @@ pub(crate) fn card_capture_policy(
         (CARD_FIRMWARE_VERSION, CARD_FIRMWARE_BUILD)
             if identity.capabilities.iter().any(|capability| capability == CARD_MOVE_RAMP_CAPABILITY)
             => CARD_FIRMWARE_SOURCE_SHA256,
+        (CARD_FIRMWARE_VERSION, CARD_BUTTON_FIRMWARE_BUILD)
+            if identity.capabilities.iter().any(|capability| capability == CARD_MOVE_RAMP_CAPABILITY)
+            => CARD_BUTTON_FIRMWARE_SOURCE_SHA256,
         (CARD_PREVIOUS_FIRMWARE_VERSION, CARD_PREVIOUS_FIRMWARE_BUILD)
             => CARD_PREVIOUS_FIRMWARE_SOURCE_SHA256,
         _ => return Err(format!(
@@ -7640,6 +7646,14 @@ mod tests {
         assert_eq!(old.firmware_build, CARD_PREVIOUS_FIRMWARE_BUILD);
         assert_eq!(old.firmware_source_sha256, CARD_PREVIOUS_FIRMWARE_SOURCE_SHA256);
         assert_ne!(old.firmware_source_sha256, CARD_FIRMWARE_SOURCE_SHA256);
+
+        identity.version = CARD_FIRMWARE_VERSION.into();
+        identity.build = CARD_BUTTON_FIRMWARE_BUILD.into();
+        assert!(card_capture_policy(&identity, false).unwrap_err().contains("CARD_FIRMWARE_UNVERIFIED"));
+        identity.capabilities.push(CARD_MOVE_RAMP_CAPABILITY.into());
+        let old = card_capture_policy(&identity, false).unwrap();
+        assert_eq!(old.firmware_build, CARD_BUTTON_FIRMWARE_BUILD);
+        assert_eq!(old.firmware_source_sha256, CARD_BUTTON_FIRMWARE_SOURCE_SHA256);
     }
 
     #[test]

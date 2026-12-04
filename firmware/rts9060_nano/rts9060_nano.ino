@@ -1,13 +1,13 @@
 /*
  * RTS9060 CT 转台控制 V2 —— Arduino Nano / ATmega328P 固件
  *
- * 硬件接线（对应本工程 kernal 原理图）：
+ * 硬件接线（对应 kernel_v2_safe 载板）：
  *   D2 --1k--> Q1(S8050) 基极，Q1 发射极接 GND，集电极接 TB6600 PUL-
  *   D3 --1k--> Q2(S8050) 基极，Q2 发射极接 GND，集电极接 TB6600 DIR-
- *   TB6600 的 PUL+/DIR+ 接控制 +5V（共阳接法），两基极各带 10k 下拉到 GND
- *   D4 <--1k-- KY-003/A3144E 的 S 脚（开漏，低电平有效），D4 开 INPUT_PULLUP
- *   D5 <-- 常开 STOP/回零按钮到 GND，D5 开 INPUT_PULLUP
- *   D6 -> 1k -> 运行 LED -> GND；D7 -> 1k -> 故障 LED -> GND；
+ *   J3 只引出 PUL-/DIR-；TB6600 的 PUL+/DIR+ 接外部控制 +5V（共阳接法）
+ *   D4 <--1k-- J4 的 HALL_S（霍尔开漏，低电平有效），D4 开 INPUT_PULLUP
+ *   J4 仅引出 GND/HALL_S，霍尔由外部 5V 供电
+ *   D6/D7 为旧版指示灯输出，当前载板未接指示灯
  *   D8 -> 蜂鸣器（V1 面包板：D8 直连 J5/J_BUZZ 的 I/O，MH-FMD 模块低电平触发，D8 低=响；
  *                   V2 PCB：D8->R9(1k)->SS8050(Q3) 低边开关->BZ1，R10 下拉，D8 高=响）
  *
@@ -26,8 +26,8 @@
  * MOVE_SETTLE_MS = 150 ms，且从最后一个 STEP 脉冲的下降沿起算，到期后进入
  * CAPTURE_HOLD 并回 READY_TO_CAPTURE；零位移 MOVE 从命令受理起算同样的 150 ms。
  * 该等待与角度、投影数量无关，也不再额外等待一个脉冲周期。在 CAPTURE_DONE
- * （同一个 id）之前不接受任何新的运动命令。整个过程中 STOP、心跳、按钮、串口
- * 都在轮询。150 ms 是固件预留的稳定等待，负载端是否停稳仍须图像与机械验收。
+ * （同一个 id）之前不接受新的运动命令。上位机可在运动、等待稳定或采集保持期间
+ * 发送 STOP。150 ms 是固件预留的稳定等待，负载端是否停稳仍须图像与机械验收。
  */
 
 // 定义 HOST_HARNESS 后可以用普通 C++ 编译器（配合 host_arduino_stubs.h）跑逻辑单测，
@@ -50,13 +50,12 @@
 constexpr uint8_t PIN_STEP = 2;
 constexpr uint8_t PIN_DIR = 3;
 constexpr uint8_t PIN_HALL = 4;
-constexpr uint8_t PIN_STOP = 5;
 constexpr uint8_t PIN_LED_RUN = 6;
 constexpr uint8_t PIN_LED_FAULT = 7;
 constexpr uint8_t PIN_BUZZER = 8;
 
 constexpr bool BUZZER_INSTALLED = true;   // 面包板(模块)与 V2 PCB(板载 BZ1) 都装有源蜂鸣器
-// 蜂鸣器有效电平（以 kernal 原理图为准，换板只改这一处）：
+// 蜂鸣器有效电平（按载板选择）：
 //   V1 面包板：J5/J_BUZZ 直连 MH-FMD 有源蜂鸣器模块，低电平触发 → 响=LOW
 //   V2 PCB   ：D8→R9(1k)→Q3(SS8050 低边)+R10(10k) 下拉      → 响=HIGH（把下面改成 true）
 constexpr bool BUZZER_ACTIVE_HIGH = true;   // V2 PCB：D8 高=响；V1 面包板需改回 false
@@ -65,13 +64,12 @@ constexpr uint8_t BUZZER_OFF_LEVEL = BUZZER_ACTIVE_HIGH ? LOW  : HIGH;
 constexpr uint8_t PROTOCOL_VERSION = 2;
 #define DEVICE_TYPE_TEXT "RTS9060_NANO"
 #define FIRMWARE_VERSION_TEXT "2.3.0"
-#define FIRMWARE_BUILD_TEXT "20261127"
+#define FIRMWARE_BUILD_TEXT "20261205"
 constexpr uint32_t XRAY_WARNING_PERIOD_MS = 1000;
 constexpr uint32_t XRAY_WARNING_ON_MS = 500;
 constexpr uint8_t STEP_IDLE = LOW;
 constexpr uint8_t STEP_ACTIVE = HIGH;
 constexpr uint8_t HALL_ACTIVE = LOW;   // A3144E 开漏，磁场到位拉低
-constexpr uint8_t STOP_ACTIVE = LOW;   // 按钮按下接地
 
 constexpr uint16_t MOTOR_FULL_STEPS = 200;   // 步进电机整步数/转
 constexpr uint16_t GEAR_RATIO = 60;          // 转台减速比
@@ -87,8 +85,6 @@ constexpr uint32_t RAMP_STEP_US = 100;       // 每个脉冲加减速的周期�
 
 constexpr uint32_t MOVE_SETTLE_MS = 150;       // 普通移动统一稳定时间，从末脉冲下降沿起算
 constexpr uint32_t HEARTBEAT_TIMEOUT_MS = 2000;  // 上位机心跳超时
-constexpr uint32_t DEBOUNCE_MS = 20;
-constexpr uint32_t HOME_HOLD_MS = 2000;        // 长按 2 s 请求回零
 constexpr uint32_t HOME_SEARCH_NUM = 5;        // 快速找 1.25 转
 constexpr uint32_t HOME_SEARCH_DEN = 4;
 constexpr uint32_t HOME_BACKOFF_MDEG = 20000;  // 仅 HOME 可反向；释放即停，20°只是故障上限
@@ -147,14 +143,6 @@ static uint32_t g_lastHeartbeatMs = 0;
 static bool g_xrayWarning = false;       // 只由 XRAY_WARNING 显式 ON/OFF 改变
 static uint32_t g_xrayWarningStartedMs = 0;
 static uint8_t g_buzzerOutput = BUZZER_OFF_LEVEL;  // 上电和未警告时保持静音电平
-
-static bool g_buttonStable = false;
-static bool g_buttonRaw = false;
-static uint32_t g_buttonRawAtMs = 0;
-static uint32_t g_buttonDownMs = 0;
-static bool g_buttonConsumed = false;    // 这次按下已被"停止"占用
-static bool g_homeRequestSent = false;
-static uint32_t g_nextHomeRequestId = 1;
 
 static char g_line[COMMAND_BUFFER_SIZE];
 static size_t g_lineLen = 0;
@@ -291,7 +279,6 @@ static uint32_t homeBudgetMs() {
 }
 
 static bool hallActive() { return digitalRead(PIN_HALL) == HALL_ACTIVE; }
-static bool stopPressed() { return digitalRead(PIN_STOP) == STOP_ACTIVE; }
 
 static bool parseU32(const char *s, uint32_t *out) {
   if (!s || !*s || *s == '-') return false;
@@ -542,43 +529,12 @@ static void serviceMotion() {
   g_stepsLeft--;
 }
 
-// ------------------------------ 心跳与按钮 ------------------------------
+// -------------------------------- 心跳 --------------------------------
 
 static void serviceHeartbeat() {
   if (!isMoving()) return;
   if (!g_heartbeatSeen || elapsedMs(millis(), g_lastHeartbeatMs, HEARTBEAT_TIMEOUT_MS)) {
     stopAndLock("HEARTBEAT_TIMEOUT", g_activeId, true);
-  }
-}
-
-static void serviceButton() {
-  uint32_t now = millis();
-  bool raw = stopPressed();
-  if (raw != g_buttonRaw) { g_buttonRaw = raw; g_buttonRawAtMs = now; }
-  if (g_buttonRaw != g_buttonStable && elapsedMs(now, g_buttonRawAtMs, DEBOUNCE_MS)) {
-    g_buttonStable = g_buttonRaw;
-    if (g_buttonStable) {
-      g_buttonDownMs = now;
-      g_homeRequestSent = false;
-      // 按下时如果正在运动，这次按下就算"停止"用掉了，长按也不再触发回零
-      g_buttonConsumed = isMoving();
-      if (g_buttonConsumed) {
-        stopAndLock("BUTTON", 0, false);
-        Serial.println("BUTTON_STOP");
-      }
-    } else {
-      g_buttonConsumed = false;
-      g_homeRequestSent = false;
-    }
-  }
-  if (g_buttonStable && !g_buttonConsumed && !g_homeRequestSent &&
-      (g_state == State::LOCKED || g_state == State::IDLE) &&
-      elapsedMs(now, g_buttonDownMs, HOME_HOLD_MS)) {
-    // 长按只发"请求"，是否真的回零由操作员在上位机确认（安全联锁）
-    g_homeRequestSent = true;
-    g_buttonConsumed = true;
-    Serial.print("HOME_REQUEST ");
-    Serial.println(g_nextHomeRequestId++);
   }
 }
 
@@ -602,7 +558,6 @@ static bool requireIdle(uint32_t id) {
 
 static bool requireRearmed(uint32_t id) {
   if (!g_rearmed || g_state == State::LOCKED) { printError(id, "NOT_REARMED"); return false; }
-  if (stopPressed()) { printError(id, "STOP_INPUT"); return false; }
   return true;
 }
 
@@ -744,7 +699,6 @@ static void handleCommand(char *line) {
   } else if (!strcmp(command, "REARM")) {
     if (!takeId(&id) || !noMoreTokens()) { printError(0, "BAD_REARM"); return; }
     if (!requireIdle(id)) return;
-    if (stopPressed()) { printError(id, "STOP_INPUT"); return; }
     g_rearmed = true;
     if (g_state == State::LOCKED) g_state = State::IDLE;
     printAck(id, "REARM");
@@ -753,7 +707,6 @@ static void handleCommand(char *line) {
   } else if (!strcmp(command, "CLEAR_FAULT")) {
     if (!takeId(&id) || !noMoreTokens()) { printError(0, "BAD_CLEAR_FAULT"); return; }
     if (g_state != State::FAULT) { printError(id, "NOT_FAULT"); return; }
-    if (stopPressed()) { printError(id, "STOP_INPUT"); return; }
     clearMotion();
     invalidatePosition();
     g_heartbeatSeen = false;              // 必须重新建立心跳才能再动
@@ -873,7 +826,6 @@ void setup() {
   pinMode(PIN_STEP, OUTPUT);
   pinMode(PIN_DIR, OUTPUT);
   pinMode(PIN_HALL, INPUT_PULLUP);
-  pinMode(PIN_STOP, INPUT_PULLUP);
   pinMode(PIN_LED_RUN, OUTPUT);
   pinMode(PIN_LED_FAULT, OUTPUT);
   pinMode(PIN_BUZZER, OUTPUT);
@@ -883,9 +835,6 @@ void setup() {
   digitalWrite(PIN_STEP, STEP_IDLE);
   digitalWrite(PIN_BUZZER, BUZZER_OFF_LEVEL);
 
-  g_buttonRaw = stopPressed();
-  g_buttonStable = g_buttonRaw;
-  g_buttonRawAtMs = millis();
   g_state = State::LOCKED;          // 上电就是锁定态，必须 REARM 才能动
   invalidatePosition();
   g_xrayWarning = false;
@@ -908,8 +857,7 @@ void loop() {
   if (g_stepHigh) {
     serviceMotion();
   } else {
-    serviceSerial();
-    serviceButton();
+    serviceSerial();  // 先处理上位机 STOP，再推进心跳与运动状态。
     serviceHeartbeat();
     serviceMotion();
   }

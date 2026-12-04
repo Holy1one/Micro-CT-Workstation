@@ -1255,6 +1255,8 @@ impl Worker {
             // a newer heartbeat, but it is not a protocol violation either.
             return Ok(());
         }
+        // Older controllers can still send HOME_REQUEST and BUTTON_STOP.
+        // A HOME request is informational; an unsolicited STOP fails closed.
         if line.starts_with("HOME_PHASE ") || line.starts_with("HOME_REQUEST ") {
             return Ok(());
         }
@@ -1802,8 +1804,11 @@ pub(crate) mod tests {
         )
     }
 
-    fn card_identity_line(identity:String)->String{
-        format!("{},{}",identity.replace("VERSION=2.1.0","VERSION=2.3.0").replace("BUILD=20260918","BUILD=20261127"),"MOVE_SETTLE_150MS,MOVE_RAMP_4MS")
+    fn card_identity_line(identity: String) -> String {
+        let identity = identity
+            .replace("VERSION=2.1.0", &format!("VERSION={}", crate::scan::CARD_FIRMWARE_VERSION))
+            .replace("BUILD=20260918", &format!("BUILD={}", crate::scan::CARD_FIRMWARE_BUILD));
+        format!("{identity},MOVE_SETTLE_150MS,MOVE_RAMP_4MS")
     }
 
     fn status_line(
@@ -1874,7 +1879,7 @@ pub(crate) mod tests {
             })
             .unwrap();
         let reported = parse_identity(
-            "INFO 12 DEVICE=RTS9060_NANO VERSION=2.3.0 PROTOCOL=2 BUILD=20261127 BUZZER=1 CAPS=HEARTBEAT_ACK,XRAY_WARNING,RESTORE_REFERENCE,MOVE_SETTLE_150MS,MOVE_RAMP_4MS",
+            "INFO 12 DEVICE=RTS9060_NANO VERSION=2.3.0 PROTOCOL=2 BUILD=20261205 BUZZER=1 CAPS=HEARTBEAT_ACK,XRAY_WARNING,RESTORE_REFERENCE,MOVE_SETTLE_150MS,MOVE_RAMP_4MS",
             Some(12),
         )
         .unwrap();
@@ -2358,11 +2363,22 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn uncorrelated_stop_notification_still_fails_closed(){
-        let state=Arc::new(Mutex::new(FakeState::default()));let mut adapter=NanoAdapter::new();
-        adapter.connect_transport_for_test("MEMORY-UNKNOWN-STOP",Box::new(FakeTransport::new(state.clone()))).unwrap();
-        state.lock().unwrap().queue.push_back("STOPPED 0 POSITION_UNKNOWN reason=BUTTON_STOP".into());
-        assert!(adapter.set_xray_warning(false).is_err());assert_eq!(adapter.health().state,NanoConnectionState::Fault);
+    fn uncorrelated_stop_notification_still_fails_closed() {
+        for line in [
+            "STOPPED 999 POSITION_UNKNOWN reason=HOST_STOP",
+            "STOPPED 0 POSITION_UNKNOWN reason=BUTTON_STOP",
+            "BUTTON_STOP",
+        ] {
+            let state = Arc::new(Mutex::new(FakeState::default()));
+            let mut adapter = NanoAdapter::new();
+            adapter.connect_transport_for_test(
+                "MEMORY-UNKNOWN-STOP",
+                Box::new(FakeTransport::new(state.clone())),
+            ).unwrap();
+            state.lock().unwrap().queue.push_back(line.into());
+            assert!(adapter.set_xray_warning(false).is_err(), "{line}");
+            assert_eq!(adapter.health().state, NanoConnectionState::Fault, "{line}");
+        }
     }
 
     fn status_reads(state: &Arc<Mutex<FakeState>>) -> usize {
