@@ -94,7 +94,7 @@ React Three Fiber 中的变换与 Three.js 一致：
 1. **先修正模型自身轴向和原点，再设置场景 position。** 不要用多层临时旋转和偏移叠加来掩盖导出问题。
 2. **整台设备使用统一的毫米换算比例。** 不要分别把射线源、样品、闪烁体和镜头“缩放到看起来差不多”，否则真实距离、光束锥角和共线关系会失真。
 3. 若外部模型必须缩放，应在导入模型的最外层组做一次等比缩放，并让模型内部用于对齐的光学基准点与 `scene-config.ts` 中的中心点对应。
-4. 转台角度是绕 Y 轴旋转。`TurntableAndSample` 用 `FeedbackAngle` 接收有效的确认反馈，再把插值后的角度写入旋转组的 `rotation.y`；需要随转台转动的样品模型必须放进该组，固定底座与其他光学组件留在组外。
+4. `TurntableAndSample` 用 `FeedbackAngle` 接收已确认的角度反馈。`stageRotation` 将显示角度 θ 换算为弧度后分配给两个绕 Y 轴旋转的组。关闭「跟随样品」时，转盘与样品所在的 `feedback-turntable` 组旋转 −θ，机架固定。开启时，样品固定，射线源、相机、光束与光轴所在的 `gantry` 组旋转 θ。底座和背景始终固定，切换模式保留观察相机的位置与缩放。
 
 ## 4. 相机视角和 OrbitControls
 
@@ -118,10 +118,10 @@ React Three Fiber 中的变换与 Three.js 一致：
 正交相机按 `zoom` 取景，因此预设只决定视线方向，实际取景由投影包围盒算出。切换预设时，`CameraRig` 会：
 
 1. 从 `CAMERA_PRESETS[preset]` 读取相机位置，与 `CAMERA_CONSTRAINTS.target` 相减得到视线方向；
-2. 用 `Box3` 量出需要保持在画面内的网格包围盒，把 8 个角点变换到相机空间，取投影后的水平与垂直跨度；
-3. 取 `min(FRUSTUM_HEIGHT × aspect × FIT_WIDTH / 水平跨度, FRUSTUM_HEIGHT × FIT_HEIGHT / 垂直跨度)` 作为 `orthographic.zoom`，其中 `FIT_WIDTH = 0.88`、`FIT_HEIGHT = 0.82`，即预留 12% / 18% 边距；
-4. 把相机与 orbit target 沿屏幕上方平移 `FRUSTUM_HEIGHT × VIEW_CENTER_SHIFT / zoom`（`VIEW_CENTER_SHIFT = 0.05`），让设备整体落在顶部视角按钮坞下方；
-5. 把 `OrbitControls` 的 `minZoom` / `maxZoom` 设为 `zoom × CAMERA_CONSTRAINTS.minZoom`（0.6）与 `zoom × CAMERA_CONSTRAINTS.maxZoom`（2.2），再把 target 重设为 `CAMERA_CONSTRAINTS.target`；
+2. `withNeutralStageRotation` 暂时将带 `userData.stageRotation` 的两个组转到零位，保证切换预设或调整视口大小时取景尺度不受当前转台角度影响。测算结束立即恢复原角度与世界矩阵；
+3. 用 `Box3` 量出需要保持在画面内的网格包围盒，把 8 个角点变换到相机空间，按投影跨度计算基础缩放 `fit = min(FRUSTUM_HEIGHT × aspect × FIT_WIDTH / 水平跨度, FRUSTUM_HEIGHT × FIT_HEIGHT / 垂直跨度)`，其中 `FIT_WIDTH = 0.88`、`FIT_HEIGHT = 0.82`；
+4. 正视与俯视使用 `fit`，把相机与观察目标沿屏幕上方平移 `FRUSTUM_HEIGHT × VIEW_CENTER_SHIFT / fit`（`VIEW_CENTER_SHIFT = 0.05`）。等轴视图以轨道底面和基座顶面之间的中点为观察目标，用 `computeIsoZoom` 按圆台直径和网格顶点投影取景；
+5. 把 `OrbitControls` 的 `minZoom` / `maxZoom` 设为 `fit × CAMERA_CONSTRAINTS.minZoom`（0.6）与 `fit × CAMERA_CONSTRAINTS.maxZoom`（2.2），同步当前预设的观察目标；
 6. 调用 `invalidate()` 触发按需渲染。
 
 取景包围盒由 `frontend/src/scene/scene-fit.ts` 的 `collectSceneBounds` 收集。它遍历场景图，跳过不可见对象；祖先带 `userData.excludeFromFit` 的网格默认排除（背景半球与桌面圆盘就属于这一类，它们本应铺满画面而不参与取景），但若该网格自身标记 `userData.includeInFit`，仍会重新纳入取景，避免可见的装饰带被漏掉而出现欠覆盖。
@@ -146,7 +146,7 @@ React Three Fiber 中的变换与 Three.js 一致：
 - 禁止平移，避免用户把设备移出视野；
 - 垂直旋转角限制为 12° 到 78°（`CAMERA_CONSTRAINTS.minPolarAngle` / `maxPolarAngle`）；
 - 轨道缩放范围在每次取景后被改写为「本次 fit 的 zoom × 0.6」到「× 2.2」（`CAMERA_CONSTRAINTS.minZoom` / `maxZoom`）；
-- 观察目标为 `[0, 20, 0]`。
+- 初始观察目标为 `[0, 20, 0]`，自动取景时按预设调整。
 
 `LiveSceneCanvas.tsx` 用 `usePrefersReducedMotion()` 监听 `window.matchMedia("(prefers-reduced-motion: reduce)")`，并在用户运行期改变该偏好时同步更新；同一个标志既驱动上面的 `enableDamping`，也传给 `EquipmentScene`，让转台角度直接跳到确认值而不做插值。为了可观测，`SceneCanvasSettings` 会把 `data-prefers-reduced-motion` 与 `data-orbit-damping` 写到 WebGL canvas 的 `dataset` 上。这些只影响展示，不改变任何实测读数。
 

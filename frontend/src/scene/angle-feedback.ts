@@ -3,8 +3,19 @@
  * No timer predicts future motion, scan progress or device state. Signed moves
  * keep their direction; wraparound never chooses the opposite short arc.
  */
+import type { ViewLock } from "./types";
+
 export const ANGLE_TRANSITION_MS = 300;
 export const FEEDBACK_GAP_MS = 2500;
+
+export function stageRotation(angleDeg: number, viewLock: ViewLock) {
+  if (angleDeg === 0) return { turntable: 0, gantry: 0 };
+  const angle = angleDeg * Math.PI / 180;
+  return viewLock === "equipment"
+    ? { turntable: -angle, gantry: 0 }
+    : { turntable: 0, gantry: angle };
+}
+
 export interface AngleFeedback {
   id: string;
   taskId: string;

@@ -7,7 +7,7 @@
 import { Line, RoundedBox } from "@react-three/drei";
 import { useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { FeedbackAngle } from "./angle-feedback";
+import { FeedbackAngle, stageRotation } from "./angle-feedback";
 import * as THREE from "three";
 import {
   CAMERA,
@@ -20,7 +20,7 @@ import { StageSurroundings, STAGE_SHADOW_Y } from "./stage-surroundings";
 import { DeviceCarriage } from "./device-carriage";
 import { PLATTER_FACE_Y, SamplePlatter, TrackDetails, TurntablePedestal } from "./stage-mechanics";
 import { InstanceBatch } from "./scene-geometry";
-import type { SceneTheme, SceneViewModel } from "./types";
+import type { SceneTheme, SceneViewModel, ViewLock } from "./types";
 
 // Optical axis: light grey, and deliberately kept out of the theme tokens so it
 // stays legible against both the near-white and the near-black stage. Three only
@@ -1011,26 +1011,37 @@ function MountedEquipment({ side, theme }: { side: "source" | "camera"; theme: S
   );
 }
 
-function TurntableAndSample({ view, status, reducedMotion, theme, sampleYaw }: {
+function TurntableAndSample({ view, status, reducedMotion, theme, viewLock, gantry }: {
   view: SceneViewModel;
   status: { state: string; detail: string };
   reducedMotion: boolean;
   theme: SceneTheme;
-  sampleYaw: RefObject<number>;
+  viewLock: ViewLock;
+  gantry: RefObject<THREE.Group | null>;
 }) {
   const movingGroup = useRef<THREE.Group>(null);
   const [motion] = useState(() => new FeedbackAngle());
   const { invalidate, gl } = useThree();
   const applyRotation = (now: number): void => {
-    if (!movingGroup.current) return;
+    const turntableGroup = movingGroup.current;
+    const gantryGroup = gantry.current;
+    if (!turntableGroup || !gantryGroup) return;
     const angle = motion.value(now);
-    sampleYaw.current = -angle * Math.PI / 180;
-    movingGroup.current.rotation.y = sampleYaw.current;
+    const rotation = stageRotation(angle, viewLock);
+    if (turntableGroup.rotation.y !== rotation.turntable || gantryGroup.rotation.y !== rotation.gantry) {
+      turntableGroup.rotation.y = rotation.turntable;
+      gantryGroup.rotation.y = rotation.gantry;
+      gl.shadowMap.needsUpdate = true;
+      invalidate();
+    }
     // Read-only renderer diagnostics expose the actual model transform for QA.
     gl.domElement.dataset.turntableAngle = String(angle);
     gl.domElement.dataset.turntableFeedbackAngle = String(view.angleDeg);
     gl.domElement.dataset.turntableRenderedAt = String(now);
     gl.domElement.dataset.turntableFeedbackKnown = String(view.feedbackValid);
+    gl.domElement.dataset.viewLock = viewLock;
+    gl.domElement.dataset.gantryAngle = String(THREE.MathUtils.radToDeg(rotation.gantry));
+    gl.domElement.dataset.turntableRotation = String(THREE.MathUtils.radToDeg(rotation.turntable));
   };
   useEffect(() => {
     const now = performance.now();
@@ -1039,9 +1050,9 @@ function TurntableAndSample({ view, status, reducedMotion, theme, sampleYaw }: {
       direction: view.rotationDirection, valid: view.feedbackValid,
       running: view.dataState === "scanning" && status.state !== "Stopping",
     }, now, reducedMotion);
-    applyRotation(now);
     invalidate();
   }, [view.feedbackId, view.taskId, view.angleDeg, view.rotationDirection, view.feedbackValid, view.dataState, status.state, reducedMotion, invalidate, motion]);
+  useEffect(() => { invalidate(); }, [invalidate, viewLock]);
   useFrame(() => {
     const now = performance.now();
     applyRotation(now);
@@ -1050,7 +1061,7 @@ function TurntableAndSample({ view, status, reducedMotion, theme, sampleYaw }: {
   return (
     <group>
       <TurntablePedestal theme={theme} />
-      <group ref={movingGroup} name="feedback-turntable">
+      <group ref={movingGroup} name="feedback-turntable" userData={{ stageRotation: true }}>
         <SamplePlatter theme={theme} />
         <mesh position={[0, PLATTER_FACE_Y + 0.13, 35]} rotation={[-Math.PI / 2, 0, 0]}>
           <circleGeometry args={[3.6, 20]} />
@@ -1067,14 +1078,14 @@ function TurntableAndSample({ view, status, reducedMotion, theme, sampleYaw }: {
   );
 }
 
-export function EquipmentScene({ view, status, reducedMotion, theme, sampleYaw, surroundings }: {
+export function EquipmentScene({ view, status, reducedMotion, theme, viewLock }: {
   view: SceneViewModel;
   status: { state: string; detail: string };
   reducedMotion: boolean;
   theme: SceneTheme;
-  sampleYaw: RefObject<number>;
-  surroundings: RefObject<THREE.Group | null>;
+  viewLock: ViewLock;
 }) {
+  const gantry = useRef<THREE.Group>(null);
   // Light colours are fixed rather than taken from the theme tokens. The light
   // theme's tokens are near-white so they happen to work, but the dark theme's
   // are near-black (#212834) - and a light whose colour is near-black emits
@@ -1168,30 +1179,31 @@ export function EquipmentScene({ view, status, reducedMotion, theme, sampleYaw, 
         </>
       )}
       {/* The room first, so the shells of the beam composite over it. */}
-      <group ref={surroundings} name="stage-surroundings">
+      <group name="stage-surroundings">
         <StageSurroundings theme={theme} reducedMotion={reducedMotion} />
       </group>
       <RingTrack theme={theme} />
-      <MountedEquipment side="source" theme={surfaces} />
-      <TurntableAndSample view={view} status={status} reducedMotion={reducedMotion} theme={surfaces} sampleYaw={sampleYaw} />
-      <MountedEquipment side="camera" theme={surfaces} />
-      <Beam view={view} theme={theme} />
-      {/* optical axis as a long-dashed light grey rule - a construction line
-          rather than a coloured spine, so it reads the same on either theme */}
-      <Line
-        points={[
-          SOURCE.focus,
-          SAMPLE.center,
-          detectorPoint(CAMERA.lensCenter),
-        ]}
-        color={AXIS_GREY}
-        lineWidth={1}
-        dashed
-        dashSize={16}
-        gapSize={10}
-        transparent
-        opacity={0.9}
-      />
+      <TurntableAndSample view={view} status={status} reducedMotion={reducedMotion} theme={surfaces} viewLock={viewLock} gantry={gantry} />
+      <group ref={gantry} name="gantry" userData={{ stageRotation: true }}>
+        <MountedEquipment side="source" theme={surfaces} />
+        <MountedEquipment side="camera" theme={surfaces} />
+        <Beam view={view} theme={theme} />
+        {/* The dashed optical axis stays registered with the source and camera. */}
+        <Line
+          points={[
+            SOURCE.focus,
+            SAMPLE.center,
+            detectorPoint(CAMERA.lensCenter),
+          ]}
+          color={AXIS_GREY}
+          lineWidth={1}
+          dashed
+          dashSize={16}
+          gapSize={10}
+          transparent
+          opacity={0.9}
+        />
+      </group>
       <mesh position={[0, STAGE_SHADOW_Y, 0]} rotation={[-Math.PI / 2, 0, 0]} userData={{ excludeFromFit: true }}>
         <planeGeometry args={[1000, 1000]} />
         <shadowMaterial color={theme.sceneLine} transparent opacity={0.18} />

@@ -68,6 +68,25 @@ export function measuredFrustumAspect(camera: OrthographicCamera): number | null
   return width / height;
 }
 
+/** Use the same reference pose for preset and resize fits at every device angle. */
+export function withNeutralStageRotation<T>(root: Object3D, fit: () => T): T {
+  const rotatingGroups: { group: Object3D; yaw: number }[] = [];
+  root.traverse((group) => {
+    if (!group.userData.stageRotation || group.rotation.y === 0) return;
+    rotatingGroups.push({ group, yaw: group.rotation.y });
+    group.rotation.y = 0;
+    group.updateWorldMatrix(true, true);
+  });
+  try {
+    return fit();
+  } finally {
+    for (const { group, yaw } of rotatingGroups) {
+      group.rotation.y = yaw;
+      group.updateWorldMatrix(true, true);
+    }
+  }
+}
+
 function visitFitMeshes(root: Object3D, visit: (mesh: Mesh) => void): void {
   root.traverse((object) => {
     const mesh = object as Mesh;
